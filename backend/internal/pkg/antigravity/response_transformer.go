@@ -288,8 +288,8 @@ func (p *NonStreamingProcessor) buildResponse(geminiResp *GeminiResponse, respon
 	// prompt 被拦截时上游可能只报 cachedContentTokenCount，差值下限为 0。
 	usage := ClaudeUsage{}
 	if geminiResp.UsageMetadata != nil {
-		cached := geminiResp.UsageMetadata.CachedContentTokenCount
-		usage.InputTokens = max(geminiResp.UsageMetadata.PromptTokenCount-cached, 0)
+		cached := max(geminiResp.UsageMetadata.CachedContentTokenCount, 0)
+		usage.InputTokens = GeminiUncachedInputTokens(geminiResp.UsageMetadata.PromptTokenCount, cached)
 		usage.OutputTokens = geminiResp.UsageMetadata.CandidatesTokenCount + geminiResp.UsageMetadata.ThoughtsTokenCount
 		usage.CacheReadInputTokens = cached
 		usage.ImageOutputTokens = geminiResp.UsageMetadata.ImageOutputTokens()

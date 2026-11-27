@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
@@ -3164,7 +3165,7 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 	}
 	prompt := int(usage.Get("promptTokenCount").Int())
 	cand := int(usage.Get("candidatesTokenCount").Int())
-	cached := int(usage.Get("cachedContentTokenCount").Int())
+	cached := max(int(usage.Get("cachedContentTokenCount").Int()), 0)
 	thoughts := int(usage.Get("thoughtsTokenCount").Int())
 
 	// 从 candidatesTokensDetails 提取 IMAGE 模态 token 数
@@ -3180,11 +3181,12 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 		})
 	}
 
-	// 注意：Gemini 的 promptTokenCount 包含 cachedContentTokenCount，
-	// 但 Claude 的 input_tokens 不包含 cache_read_input_tokens，需要减去。
-	// prompt 被拦截时上游可能只报 cachedContentTokenCount，差值下限为 0。
+	// 注意：标准 Gemini 的 promptTokenCount 包含 cachedContentTokenCount，
+	// 但内部计费与 Claude 口径的 input_tokens 不包含 cache_read_input_tokens。
+	// 若上游采用非含缓存口径（0 < prompt < cached），保留 prompt 为未命中输入；
+	// prompt 缺失/为 0（如被拦截只报 cachedContentTokenCount）时输入仍为 0。
 	return &ClaudeUsage{
-		InputTokens:          max(prompt-cached, 0),
+		InputTokens:          antigravity.GeminiUncachedInputTokens(prompt, cached),
 		OutputTokens:         cand + thoughts,
 		CacheReadInputTokens: cached,
 		ImageOutputTokens:    imageTokens,

@@ -64,3 +64,30 @@ func TestGeminiUsageMapping_MissingPromptTokenCountKeepsInputNonNegative(t *test
 		require.Equal(t, 30, usage.CacheReadInputTokens)
 	})
 }
+
+// 上游采用非含缓存口径（0 < promptTokenCount < cachedContentTokenCount）时，
+// promptTokenCount 即为未命中缓存输入，不应减成 0 导致缓存率虚高为 100%。
+func TestGeminiUsageMapping_ExclusivePromptTokenCountPreservesUncachedInput(t *testing.T) {
+	const geminiBody = `{"candidates":[{"content":{"parts":[{"text":"hi"}],"role":"model"},"finishReason":"STOP"}],` +
+		`"usageMetadata":{"promptTokenCount":4683,"candidatesTokenCount":933,"cachedContentTokenCount":30184,"thoughtsTokenCount":338}}`
+
+	t.Run("non-stream", func(t *testing.T) {
+		_, usage, err := TransformGeminiToClaude([]byte(geminiBody), "gemini-4-neon-high")
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		require.Equal(t, 4683, usage.InputTokens)
+		require.Equal(t, 1271, usage.OutputTokens)
+		require.Equal(t, 30184, usage.CacheReadInputTokens)
+	})
+
+	t.Run("stream", func(t *testing.T) {
+		p := NewStreamingProcessor("gemini-4-neon-high")
+		out := p.ProcessLine(`data: {"response":` + geminiBody + `}`)
+		require.Contains(t, string(out), `"input_tokens":4683`)
+		_, usage := p.Finish()
+		require.NotNil(t, usage)
+		require.Equal(t, 4683, usage.InputTokens)
+		require.Equal(t, 1271, usage.OutputTokens)
+		require.Equal(t, 30184, usage.CacheReadInputTokens)
+	})
+}

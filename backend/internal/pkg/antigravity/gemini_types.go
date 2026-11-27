@@ -178,6 +178,29 @@ type GeminiUsageMetadata struct {
 	PromptTokensDetails     []GeminiTokenDetail `json:"promptTokensDetails,omitempty"`
 }
 
+// GeminiUncachedInputTokens computes uncached input tokens from Gemini usageMetadata.
+//
+// Standard Gemini/Vertex APIs include cachedContentTokenCount inside promptTokenCount
+// (prompt >= cached), so uncached input is prompt - cached.
+//
+// Edge cases:
+//   - Prompt blocked (e.g. Vertex PROHIBITED_CONTENT): promptTokenCount is omitted/0 while
+//     cachedContentTokenCount > 0; uncached input stays 0.
+//   - Exclusive-input Gemini bridges (e.g. ACP gateways): promptTokenCount reports only
+//     uncached input while cachedContentTokenCount reports cached tokens. When prompt > 0
+//     and cached > prompt, prompt cannot include cached, so treat prompt directly as
+//     uncached input instead of clamping (prompt - cached) to 0 (which falsely records 0
+//     input tokens and 100% cache rate).
+func GeminiUncachedInputTokens(prompt, cached int) int {
+	if prompt <= 0 {
+		return 0
+	}
+	if cached <= 0 || cached > prompt {
+		return prompt
+	}
+	return prompt - cached
+}
+
 // ImageOutputTokens 从 CandidatesTokensDetails 中提取 IMAGE 模态的 token 数
 func (m *GeminiUsageMetadata) ImageOutputTokens() int {
 	for _, d := range m.CandidatesTokensDetails {

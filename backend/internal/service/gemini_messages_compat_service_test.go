@@ -1188,6 +1188,26 @@ func TestExtractGeminiUsage(t *testing.T) {
 			},
 		},
 		{
+			name:    "上游非含缓存口径（0 < promptTokenCount < cachedContentTokenCount）保留未命中输入",
+			input:   `{"usageMetadata":{"promptTokenCount":4683,"candidatesTokenCount":933,"cachedContentTokenCount":30184,"thoughtsTokenCount":338,"totalTokenCount":5616}}`,
+			wantNil: false,
+			wantUsage: &ClaudeUsage{
+				InputTokens:          4683,
+				OutputTokens:         1271,
+				CacheReadInputTokens: 30184,
+			},
+		},
+		{
+			name:    "标准 Gemini 全量命中缓存（promptTokenCount == cachedContentTokenCount）",
+			input:   `{"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":50,"cachedContentTokenCount":1000}}`,
+			wantNil: false,
+			wantUsage: &ClaudeUsage{
+				InputTokens:          0,
+				OutputTokens:         50,
+				CacheReadInputTokens: 1000,
+			},
+		},
+		{
 			name:    "无 usageMetadata",
 			input:   `{"candidates":[]}`,
 			wantNil: true,

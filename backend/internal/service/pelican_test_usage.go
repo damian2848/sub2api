@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -156,8 +157,13 @@ func (u *pelicanTestUsage) read(raw string) {
 		set("cache_creation_input_tokens", &u.tokens.CacheCreationTokens)
 	}
 	u.tokens.InputTokens = u.input
-	if u.protocol != "anthropic" {
-		// OpenAI/Chat/Gemini input totals already include cache hits.
+	switch u.protocol {
+	case "anthropic":
+		// Anthropic input_tokens excludes cache buckets.
+	case "gemini":
+		u.tokens.InputTokens = antigravity.GeminiUncachedInputTokens(u.input, u.tokens.CacheReadTokens)
+	default:
+		// OpenAI/Chat input totals already include cache hits.
 		u.tokens.InputTokens = max(0, u.input-u.tokens.CacheReadTokens-u.tokens.CacheCreationTokens)
 	}
 	u.tokens.OutputTokens = u.output + u.thoughts
