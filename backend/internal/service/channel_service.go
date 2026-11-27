@@ -433,14 +433,36 @@ func (s *ChannelService) subscribeCacheUpdates(ctx context.Context) {
 	s.cachePubSub.SubscribeUpdates(ctx, s.clearCache)
 }
 
-// matchWildcard 在通配符定价中查找匹配项（最先匹配到优先）
-func (c *channelCache) matchWildcard(groupID int64, platform, modelLower string) *ChannelModelPricing {
+// matchWildcardEntry 在通配符定价中查找首个匹配项（最先匹配到优先）
+func (c *channelCache) matchWildcardEntry(groupID int64, platform, modelLower string) *wildcardPricingEntry {
 	gpKey := channelGroupPlatformKey{groupID: groupID, platform: platform}
 	wildcards := c.wildcardByGroupPlatform[gpKey]
 	for _, wc := range wildcards {
 		if strings.HasPrefix(modelLower, wc.prefix) {
-			return wc.pricing
+			return wc
 		}
+	}
+	return nil
+}
+
+// matchWildcardEntryLongerThan 在通配符定价中查找首个前缀严格长于 minPrefixLen 的匹配项。
+// 用于判断是否存在针对某变体显式配置的通配符（如 "claude-sonnet-5-5-*"），
+// 避免排在前面的宽泛兜底通配符（如 "claude-*"）屏蔽更具体的变体通配符。
+func (c *channelCache) matchWildcardEntryLongerThan(groupID int64, platform, modelLower string, minPrefixLen int) *wildcardPricingEntry {
+	gpKey := channelGroupPlatformKey{groupID: groupID, platform: platform}
+	wildcards := c.wildcardByGroupPlatform[gpKey]
+	for _, wc := range wildcards {
+		if len(wc.prefix) > minPrefixLen && strings.HasPrefix(modelLower, wc.prefix) {
+			return wc
+		}
+	}
+	return nil
+}
+
+// matchWildcard 在通配符定价中查找匹配项（最先匹配到优先）
+func (c *channelCache) matchWildcard(groupID int64, platform, modelLower string) *ChannelModelPricing {
+	if wc := c.matchWildcardEntry(groupID, platform, modelLower); wc != nil {
+		return wc.pricing
 	}
 	return nil
 }
@@ -458,19 +480,67 @@ func (c *channelCache) matchWildcardMapping(groupID int64, platform, modelLower 
 }
 
 // lookupPricingAcrossPlatforms 在分组平台内查找模型定价。
-// 各平台严格独立，只在本平台内查找（先精确匹配，再通配符）。
+// 各平台严格独立，只在本平台内查找。
+//
+// 优先级：
+//  1. 字面模型精确匹配（显式变体定价优先）
+//  2. 变体根模型精确匹配（若字面通配符前缀严格长于命中的根模型名，例如
+//     "claude-opus-5-5-*" 显式覆盖变体，则更具体的字面通配符优先；
+//     宽泛兜底通配符如 "claude-*" 不得遮蔽精确根模型定价）
+//  3. 字面模型通配符匹配
+//  4. 变体根模型通配符匹配（兼容带路径前缀的请求名）
 func lookupPricingAcrossPlatforms(cache *channelCache, groupID int64, groupPlatform, modelLower string) *ChannelModelPricing {
-	modelLower = normalizeChannelPricingModelName(modelLower)
-	for _, p := range matchingPlatforms(groupPlatform) {
-		key := channelModelKey{groupID: groupID, platform: p, model: modelLower}
-		if pricing, ok := cache.pricingByGroupModel[key]; ok {
-			return pricing
+	platforms := matchingPlatforms(groupPlatform)
+	exactLookup := func(normalized string) *ChannelModelPricing {
+		for _, p := range platforms {
+			key := channelModelKey{groupID: groupID, platform: p, model: normalized}
+			if pricing, ok := cache.pricingByGroupModel[key]; ok {
+				return pricing
+			}
+		}
+		return nil
+	}
+	wildcardLookup := func(normalized string) *wildcardPricingEntry {
+		for _, p := range platforms {
+			if wc := cache.matchWildcardEntry(groupID, p, normalized); wc != nil {
+				return wc
+			}
+		}
+		return nil
+	}
+
+	literalNorm := normalizeChannelPricingModelName(modelLower)
+	if pricing := exactLookup(literalNorm); pricing != nil {
+		return pricing
+	}
+
+	candidates := pricingVariantRootCandidates(modelLower)
+	var rootMatch *ChannelModelPricing
+	var rootMatchName string
+	for _, candidate := range candidates {
+		norm := normalizeChannelPricingModelName(candidate)
+		if pricing := exactLookup(norm); pricing != nil {
+			rootMatch = pricing
+			rootMatchName = norm
+			break
 		}
 	}
-	// 精确查找全部失败，依次尝试通配符匹配
-	for _, p := range matchingPlatforms(groupPlatform) {
-		if pricing := cache.matchWildcard(groupID, p, modelLower); pricing != nil {
-			return pricing
+
+	if rootMatch != nil {
+		for _, p := range platforms {
+			if wc := cache.matchWildcardEntryLongerThan(groupID, p, literalNorm, len(rootMatchName)); wc != nil {
+				return wc.pricing
+			}
+		}
+		return rootMatch
+	}
+	if literalWildcard := wildcardLookup(literalNorm); literalWildcard != nil {
+		return literalWildcard.pricing
+	}
+
+	for _, candidate := range candidates {
+		if wc := wildcardLookup(normalizeChannelPricingModelName(candidate)); wc != nil {
+			return wc.pricing
 		}
 	}
 	return nil

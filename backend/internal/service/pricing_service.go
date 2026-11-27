@@ -1294,8 +1294,10 @@ func (s *PricingService) GetModelPricing(modelName string) *LiteLLMModelPricing 
 	}
 
 	// 5. OpenAI 模型回退策略
-	if strings.HasPrefix(lookupCandidates[0], "gpt-") {
-		return s.matchOpenAIModel(lookupCandidates[0])
+	for _, candidate := range lookupCandidates {
+		if strings.HasPrefix(candidate, "gpt-") {
+			return s.matchOpenAIModel(candidate)
+		}
 	}
 
 	return nil
@@ -1331,11 +1333,16 @@ func (s *PricingService) lookupIdentifiedModelPricingLocked(lookupCandidates []s
 
 	// 3. 尝试模糊匹配（去掉版本号后缀）
 	// claude-opus-4-5-20251101 -> claude-opus-4.5
-	baseName := s.extractBaseName(lookupCandidates[0])
-	for key, pricing := range s.pricingData {
-		keyBase := s.extractBaseName(strings.ToLower(key))
-		if keyBase == baseName {
-			return pricing
+	for _, candidate := range lookupCandidates {
+		if candidate == "" {
+			continue
+		}
+		baseName := s.extractBaseName(candidate)
+		for key, pricing := range s.pricingData {
+			keyBase := s.extractBaseName(strings.ToLower(key))
+			if keyBase == baseName {
+				return pricing
+			}
 		}
 	}
 
@@ -1367,16 +1374,19 @@ func (s *PricingService) buildModelLookupCandidates(modelLower string) []string 
 		lastSegment(strings.TrimPrefix(modelLower, "models/")),
 	}
 	normalized := normalizeModelNameForPricing(modelLower)
+	variantRoots := pricingVariantRootCandidates(modelLower)
 
-	// A tier-specific entry should take precedence when the pricing catalog gains
-	// one later. Antigravity's Gemini thinking tiers share the base rate,
-	// so the normalized base remains the fallback after the exact aliases.
+	// A variant-specific entry should take precedence when the pricing catalog
+	// has one. Variant aliases inherit the root model's rate when no exact
+	// variant entry exists, so root candidates follow the exact aliases.
 	candidates := rawCandidates
-	if isAntigravityThinkingTierAlias(lastSegment(modelLower)) {
+	if isPricingVariantSuffixAlias(lastSegment(modelLower)) {
+		candidates = append(candidates, variantRoots...)
 		candidates = append(candidates, normalized)
 	} else {
 		// Prefer canonical model names for all other aliases (including models/xxx).
 		candidates = append([]string{normalized}, candidates...)
+		candidates = append(candidates, variantRoots...)
 	}
 
 	seen := make(map[string]struct{}, len(candidates))
@@ -1403,19 +1413,7 @@ func normalizeModelNameForPricing(model string) string {
 	// - models/gemini-2.0-flash-exp
 	// - publishers/google/models/gemini-2.5-pro
 	// - projects/.../locations/.../publishers/google/models/gemini-2.5-pro
-	model = strings.TrimSpace(model)
-	model = strings.TrimLeft(model, "/")
-	model = strings.TrimPrefix(model, "models/")
-	model = strings.TrimPrefix(model, "publishers/google/models/")
-
-	if idx := strings.LastIndex(model, "/publishers/google/models/"); idx != -1 {
-		model = model[idx+len("/publishers/google/models/"):]
-	}
-	if idx := strings.LastIndex(model, "/models/"); idx != -1 {
-		model = model[idx+len("/models/"):]
-	}
-
-	model = strings.TrimLeft(model, "/")
+	model = stripPricingModelPathPrefix(model)
 	if canonical := canonicalizeOpenAIModelAliasSpelling(model); canonical != "" {
 		if canonical == "gpt-6" {
 			return "gpt-6-astra"
@@ -1428,7 +1426,7 @@ func normalizeModelNameForPricing(model string) string {
 		}
 		return canonical
 	}
-	return normalizeAntigravityClaudeTierAlias(normalizeGeminiThinkingTierAlias(model))
+	return stripPricingVariantSuffixes(model)
 }
 
 // normalizeAntigravityClaudeTierAlias maps Antigravity's Claude 5.5 thinking-tier
@@ -1496,7 +1494,7 @@ func (s *PricingService) extractBaseName(model string) string {
 
 // matchByModelFamily 基于模型系列匹配
 func (s *PricingService) matchByModelFamily(model string) *LiteLLMModelPricing {
-	model = normalizeAntigravityClaudeTierAlias(model)
+	model = stripPricingVariantSuffixes(stripPricingModelPathPrefix(model))
 	var claude52Model string
 	switch {
 	case claude.IsFable52(model):

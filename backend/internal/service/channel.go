@@ -169,19 +169,32 @@ func (c *Channel) normalizeBillingModelSource() {
 }
 
 // GetModelPricing 根据模型名查找渠道定价，未找到返回 nil。
-// 精确匹配，大小写不敏感。返回值拷贝，不污染缓存。
+// 精确匹配优先（大小写不敏感、兼容 Claude 点/横线写法），未命中时回退到变体根模型。
+// 返回值拷贝，不污染缓存。
 func (c *Channel) GetModelPricing(model string) *ChannelModelPricing {
-	modelLower := strings.ToLower(model)
-
-	for i := range c.ModelPricing {
-		for _, m := range c.ModelPricing[i].Models {
-			if strings.ToLower(m) == modelLower {
-				cp := c.ModelPricing[i].Clone()
-				return &cp
+	if c == nil {
+		return nil
+	}
+	matchExact := func(query string) *ChannelModelPricing {
+		norm := normalizeChannelPricingModelName(query)
+		for i := range c.ModelPricing {
+			for _, m := range c.ModelPricing[i].Models {
+				if normalizeChannelPricingModelName(m) == norm {
+					cp := c.ModelPricing[i].Clone()
+					return &cp
+				}
 			}
 		}
+		return nil
 	}
-
+	if p := matchExact(model); p != nil {
+		return p
+	}
+	for _, candidate := range pricingVariantRootCandidates(model) {
+		if p := matchExact(candidate); p != nil {
+			return p
+		}
+	}
 	return nil
 }
 
@@ -480,22 +493,34 @@ func splitWildcardSuffix(pattern string) (prefix string, isWildcard bool) {
 	return pattern, false
 }
 
-// GetModelPricingByPlatform 在指定平台下查找精确模型的定价，未找到返回 nil。
+// GetModelPricingByPlatform 在指定平台下查找模型定价，未找到返回 nil。
 // 与 GetModelPricing 的区别：按 Platform 隔离，避免跨平台同名模型误匹配。
+// 精确匹配优先，未命中时回退到变体根模型。
 func (c *Channel) GetModelPricingByPlatform(platform, model string) *ChannelModelPricing {
 	if c == nil {
 		return nil
 	}
-	modelLower := strings.ToLower(model)
-	for i := range c.ModelPricing {
-		if c.ModelPricing[i].Platform != platform {
-			continue
-		}
-		for _, m := range c.ModelPricing[i].Models {
-			if strings.ToLower(m) == modelLower {
-				cp := c.ModelPricing[i].Clone()
-				return &cp
+	matchExact := func(query string) *ChannelModelPricing {
+		norm := normalizeChannelPricingModelName(query)
+		for i := range c.ModelPricing {
+			if c.ModelPricing[i].Platform != platform {
+				continue
 			}
+			for _, m := range c.ModelPricing[i].Models {
+				if normalizeChannelPricingModelName(m) == norm {
+					cp := c.ModelPricing[i].Clone()
+					return &cp
+				}
+			}
+		}
+		return nil
+	}
+	if p := matchExact(model); p != nil {
+		return p
+	}
+	for _, candidate := range pricingVariantRootCandidates(model) {
+		if p := matchExact(candidate); p != nil {
+			return p
 		}
 	}
 	return nil
@@ -505,11 +530,11 @@ func (c *Channel) GetModelPricingByPlatform(platform, model string) *ChannelMode
 // 一次扫描即可同时支持精确查找（exact 分支）与有序遍历（wildcard 分支），
 // 避免 SupportedModels 对每个平台重复扫描定价列表。
 //
-// byLower 与 names/originalCase 共享同一套去重规则：以 lower-case 模型名为 key，
+// byLower 与 names/originalCase 共享同一套去重规则：以归一化模型名为 key，
 // 首个命中保留其原始大小写。names 维持按定价行扫描顺序的稳定迭代。
 type platformPricingIndex struct {
-	byLower      map[string]*ChannelModelPricing // lowercased model name → pricing (Clone'd)
-	originalCase map[string]string               // lowercased model name → original-case model name
+	byLower      map[string]*ChannelModelPricing // normalized model name → pricing (Clone'd)
+	originalCase map[string]string               // normalized model name → original-case model name
 	names        []string                        // priced model names in their ORIGINAL case, insertion-ordered, deduped case-insensitively (first wins)
 }
 
@@ -534,13 +559,13 @@ func buildPricingIndex(pricings []ChannelModelPricing) map[string]*platformPrici
 			if _, wild := splitWildcardSuffix(m); wild {
 				continue
 			}
-			lower := strings.ToLower(m)
-			if _, exists := pidx.byLower[lower]; exists {
-				continue // 首个命中胜出（case-insensitive 去重后第一个定价 / 第一个原始大小写）
+			norm := normalizeChannelPricingModelName(m)
+			if _, exists := pidx.byLower[norm]; exists {
+				continue // 首个命中胜出（去重后第一个定价 / 第一个原始大小写）
 			}
 			cp := pricings[i].Clone()
-			pidx.byLower[lower] = &cp
-			pidx.originalCase[lower] = m
+			pidx.byLower[norm] = &cp
+			pidx.originalCase[norm] = m
 			pidx.names = append(pidx.names, m)
 		}
 	}
@@ -589,9 +614,9 @@ func (c *Channel) SupportedModels() []SupportedModel {
 		if pidx == nil || name == "" {
 			return name, nil
 		}
-		lower := strings.ToLower(name)
-		if p, ok := pidx.byLower[lower]; ok {
-			return pidx.originalCase[lower], p
+		norm := normalizeChannelPricingModelName(name)
+		if p, ok := pidx.byLower[norm]; ok {
+			return pidx.originalCase[norm], p
 		}
 		return name, nil
 	}
@@ -639,6 +664,14 @@ func (c *Channel) SupportedModels() []SupportedModel {
 				pricingKey = src
 			}
 			_, pricing := lookup(pidx, pricingKey)
+			if pricing == nil {
+				for _, candidate := range pricingVariantRootCandidates(pricingKey) {
+					if _, fallbackPricing := lookup(pidx, candidate); fallbackPricing != nil {
+						pricing = fallbackPricing
+						break
+					}
+				}
+			}
 			// 显示名优先用 src 在定价里的原始大小写（若 src 本身是个定价模型名）
 			displayName, _ := lookup(pidx, src)
 			add(platform, displayName, pricing)

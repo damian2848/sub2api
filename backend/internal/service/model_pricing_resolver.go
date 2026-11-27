@@ -148,23 +148,84 @@ func matchGroupModelPricing(group *Group, model string) *ChannelModelPricing {
 	if group == nil {
 		return nil
 	}
-	model = normalizeChannelPricingModelName(model)
-	var wildcard *ChannelModelPricing
+	literalNorm := normalizeChannelPricingModelName(model)
+	if exact, _ := matchGroupModelPricingExactOrWildcard(group, literalNorm); exact != nil {
+		return exact
+	}
+
+	candidates := pricingVariantRootCandidates(model)
+	var rootMatch *ChannelModelPricing
+	var rootMatchName string
+	for _, candidate := range candidates {
+		norm := normalizeChannelPricingModelName(candidate)
+		if exact, _ := matchGroupModelPricingExactOrWildcard(group, norm); exact != nil {
+			rootMatch = exact
+			rootMatchName = norm
+			break
+		}
+	}
+
+	if rootMatch != nil {
+		if wc := matchGroupModelPricingWildcardLongerThan(group, literalNorm, len(rootMatchName)); wc != nil {
+			return wc
+		}
+		return rootMatch
+	}
+	if _, literalWildcard := matchGroupModelPricingExactOrWildcard(group, literalNorm); literalWildcard != nil {
+		return literalWildcard.pricing
+	}
+
+	for _, candidate := range candidates {
+		if _, wc := matchGroupModelPricingExactOrWildcard(group, normalizeChannelPricingModelName(candidate)); wc != nil {
+			return wc.pricing
+		}
+	}
+	return nil
+}
+
+func matchGroupModelPricingWildcardLongerThan(group *Group, normalizedModel string, minPrefixLen int) *ChannelModelPricing {
 	for i := range group.ModelPricing {
 		entry := &group.ModelPricing[i]
 		for _, pattern := range entry.Models {
 			normalized := normalizeChannelPricingModelName(pattern)
-			if normalized == model {
+			if !strings.HasSuffix(normalized, "*") {
+				continue
+			}
+			prefix := strings.TrimSuffix(normalized, "*")
+			if len(prefix) > minPrefixLen && strings.HasPrefix(normalizedModel, prefix) {
 				cp := entry.Clone()
 				return &cp
 			}
-			if strings.HasSuffix(normalized, "*") && strings.HasPrefix(model, strings.TrimSuffix(normalized, "*")) && wildcard == nil {
+		}
+	}
+	return nil
+}
+
+type groupWildcardMatch struct {
+	prefix  string
+	pricing *ChannelModelPricing
+}
+
+func matchGroupModelPricingExactOrWildcard(group *Group, normalizedModel string) (*ChannelModelPricing, *groupWildcardMatch) {
+	var wildcard *groupWildcardMatch
+	for i := range group.ModelPricing {
+		entry := &group.ModelPricing[i]
+		for _, pattern := range entry.Models {
+			normalized := normalizeChannelPricingModelName(pattern)
+			if normalized == normalizedModel {
 				cp := entry.Clone()
-				wildcard = &cp
+				return &cp, nil
+			}
+			if strings.HasSuffix(normalized, "*") && wildcard == nil {
+				prefix := strings.TrimSuffix(normalized, "*")
+				if strings.HasPrefix(normalizedModel, prefix) {
+					cp := entry.Clone()
+					wildcard = &groupWildcardMatch{prefix: prefix, pricing: &cp}
+				}
 			}
 		}
 	}
-	return wildcard
+	return nil, wildcard
 }
 
 // resolveBasePricing 从 LiteLLM 或 Fallback 获取基础定价
@@ -178,28 +239,12 @@ func (r *ModelPricingResolver) resolveBasePricing(model string) (*ModelPricing, 
 	return pricing, PricingSourceLiteLLM
 }
 
-// lookupChannelPricingNormalized 查找渠道定价：先用字面模型名做精确/通配匹配，
-// 未命中时用与官方兜底价一致的归一化模型名再查一次。
-//
-// 官方兜底价对 OpenAI/Codex 族会把 gpt-5.6-luna-high 这类变体名归一化到基名
-// （billing_service.go 的 normalizeKnownOpenAICodexModel 分支），而渠道定价此前
-// 只认字面名。两者不对称导致：管理员只配基名、请求模型带 effort 后缀时，渠道定价
-// 未命中而官方兜底命中，计费候选循环首个成功即返回，渠道定价永远轮不到（issue #5256）。
-//
-// 字面名优先，保证管理员对具体变体的显式配价不被基名覆盖；非 OpenAI 模型
-// normalizeKnownOpenAICodexModel 返回空串，此处天然 no-op。
+// lookupChannelPricingNormalized 查找渠道定价（含变体回退根模型，见 lookupPricingAcrossPlatforms）。
 func (r *ModelPricingResolver) lookupChannelPricingNormalized(ctx context.Context, groupID int64, model string) *ChannelModelPricing {
 	if r.channelService == nil {
 		return nil
 	}
-	if pricing := r.channelService.GetChannelModelPricing(ctx, groupID, model); pricing != nil {
-		return pricing
-	}
-	normalized := normalizeKnownOpenAICodexModel(model)
-	if normalized == "" || strings.EqualFold(normalized, strings.TrimSpace(model)) {
-		return nil
-	}
-	return r.channelService.GetChannelModelPricing(ctx, groupID, normalized)
+	return r.channelService.GetChannelModelPricing(ctx, groupID, model)
 }
 
 // applyChannelOverrides 应用渠道定价覆盖

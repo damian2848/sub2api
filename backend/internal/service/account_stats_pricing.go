@@ -159,38 +159,96 @@ func matchAccountStatsRule(rule *AccountStatsPricingRule, accountID, groupID int
 }
 
 // findPricingForModel 在定价列表中查找匹配的模型定价。
-// 先精确匹配，再通配符匹配（按配置顺序，先匹配先使用）。
+// 优先级：字面精确 → 根模型精确（除非存在比根模型更具体的字面通配符）→ 字面通配符 → 根模型通配符。
 func findPricingForModel(pricingList []ChannelModelPricing, platform, modelLower string) *ChannelModelPricing {
-	// 精确匹配优先
-	for i := range pricingList {
-		p := &pricingList[i]
-		if !isPlatformMatch(platform, p.Platform) {
-			continue
-		}
-		for _, m := range p.Models {
-			if strings.ToLower(m) == modelLower {
-				return p
-			}
+	literalNorm := normalizeChannelPricingModelName(modelLower)
+	if p := findPricingExact(pricingList, platform, literalNorm); p != nil {
+		return p
+	}
+
+	candidates := pricingVariantRootCandidates(modelLower)
+	var rootMatch *ChannelModelPricing
+	var rootMatchName string
+	for _, candidate := range candidates {
+		norm := normalizeChannelPricingModelName(candidate)
+		if p := findPricingExact(pricingList, platform, norm); p != nil {
+			rootMatch = p
+			rootMatchName = norm
+			break
 		}
 	}
-	// 通配符匹配：按配置顺序，先匹配先使用
+
+	if rootMatch != nil {
+		if specific := findPricingWildcardLongerThan(pricingList, platform, literalNorm, len(rootMatchName)); specific != nil {
+			return specific
+		}
+		return rootMatch
+	}
+	if literalWildcard, _ := findPricingWildcard(pricingList, platform, literalNorm); literalWildcard != nil {
+		return literalWildcard
+	}
+
+	for _, candidate := range candidates {
+		if p, _ := findPricingWildcard(pricingList, platform, normalizeChannelPricingModelName(candidate)); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+func findPricingWildcardLongerThan(pricingList []ChannelModelPricing, platform, normalizedQuery string, minPrefixLen int) *ChannelModelPricing {
 	for i := range pricingList {
 		p := &pricingList[i]
 		if !isPlatformMatch(platform, p.Platform) {
 			continue
 		}
 		for _, m := range p.Models {
-			ml := strings.ToLower(m)
+			ml := strings.TrimSpace(m)
 			if !strings.HasSuffix(ml, "*") {
 				continue
 			}
-			prefix := strings.TrimSuffix(ml, "*")
-			if strings.HasPrefix(modelLower, prefix) {
+			prefix := normalizeChannelPricingModelName(strings.TrimSuffix(ml, "*"))
+			if len(prefix) > minPrefixLen && strings.HasPrefix(normalizedQuery, prefix) {
 				return p
 			}
 		}
 	}
 	return nil
+}
+
+func findPricingExact(pricingList []ChannelModelPricing, platform, normalizedQuery string) *ChannelModelPricing {
+	for i := range pricingList {
+		p := &pricingList[i]
+		if !isPlatformMatch(platform, p.Platform) {
+			continue
+		}
+		for _, m := range p.Models {
+			if normalizeChannelPricingModelName(m) == normalizedQuery {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+func findPricingWildcard(pricingList []ChannelModelPricing, platform, normalizedQuery string) (*ChannelModelPricing, string) {
+	for i := range pricingList {
+		p := &pricingList[i]
+		if !isPlatformMatch(platform, p.Platform) {
+			continue
+		}
+		for _, m := range p.Models {
+			ml := strings.TrimSpace(m)
+			if !strings.HasSuffix(ml, "*") {
+				continue
+			}
+			prefix := normalizeChannelPricingModelName(strings.TrimSuffix(ml, "*"))
+			if strings.HasPrefix(normalizedQuery, prefix) {
+				return p, prefix
+			}
+		}
+	}
+	return nil, ""
 }
 
 // isPlatformMatch 判断平台是否匹配（空平台视为不限平台）。

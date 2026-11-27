@@ -1158,7 +1158,24 @@ func (s *BillingService) initFallbackPricing() {
 
 // getFallbackPricing 根据模型系列获取回退价格
 func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
-	modelLower := normalizeAntigravityClaudeTierAlias(strings.ToLower(model))
+	modelLower := strings.ToLower(strings.TrimSpace(model))
+	if pricing, ok := s.fallbackPrices[modelLower]; ok && pricing != nil {
+		return pricing
+	}
+	if strippedPath := stripPricingModelPathPrefix(modelLower); strippedPath != "" && strippedPath != modelLower {
+		if pricing, ok := s.fallbackPrices[strippedPath]; ok && pricing != nil {
+			return pricing
+		}
+		if strippedVariant := stripPricingVariantSuffixes(strippedPath); strippedVariant != "" {
+			if pricing, ok := s.fallbackPrices[strippedVariant]; ok && pricing != nil {
+				return pricing
+			}
+		}
+	}
+	modelLower = stripPricingVariantSuffixes(modelLower)
+	if pricing, ok := s.fallbackPrices[modelLower]; ok && pricing != nil {
+		return pricing
+	}
 	if modelLower == "jev-latest" {
 		return s.fallbackPrices["jev-latest"]
 	}
@@ -1528,8 +1545,15 @@ func (s *BillingService) HasIdentifiedTokenPricing(model string) bool {
 			return true
 		}
 	}
-	pricing, ok := s.fallbackPrices[model]
-	return ok && pricing != nil
+	if pricing, ok := s.fallbackPrices[model]; ok && pricing != nil {
+		return true
+	}
+	for _, candidate := range pricingVariantRootCandidates(model) {
+		if pricing, ok := s.fallbackPrices[candidate]; ok && pricing != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // GetModelPricing 获取模型价格配置
@@ -2141,7 +2165,7 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 	needsCacheCreationPolicy := usesCacheWritePremium && !pricing.CacheCreationPriceExplicit && (pricing.CacheCreationPricePerToken <= 0 ||
 		(pricing.InputPricePerTokenPriority > 0 && pricing.CacheCreationPricePerTokenPriority <= 0))
 	fastRatio := openAIModelFastPricingRatio(normalized)
-	needsOpus55FastMultiplier := claude.IsOpus55(model) && pricing.FastMultiplier == nil
+	needsOpus55FastMultiplier := claude.IsOpus55(stripPricingVariantSuffixes(stripPricingModelPathPrefix(model))) && pricing.FastMultiplier == nil
 	needsUltrafastPolicy := openAIModelSupportsUltrafast(normalized)
 	if !needsCacheCreationPolicy && fastRatio <= 0 && !needsOpus55FastMultiplier && !needsUltrafastPolicy {
 		return pricing
