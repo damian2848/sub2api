@@ -428,15 +428,22 @@ jobs:
       contents: write
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v6
         with:
           ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
 
       - name: Sync VERSION file to released tag
         run: |
           VERSION="$RELEASE_VERSION"
+
+          if ! git cat-file -e "${RELEASE_SHA}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "${RELEASE_SHA}" HEAD; then
+            echo "Released commit ${RELEASE_SHA} is not on default branch; skipping VERSION sync"
+            exit 0
+          fi
 
           CURRENT_VERSION=$(tr -d '\r\n' < backend/cmd/server/VERSION || true)
           if [ "$CURRENT_VERSION" = "$VERSION" ]; then
