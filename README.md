@@ -18,6 +18,8 @@ English | [中文](README_CN.md) | [日本語](README_JA.md)
 
 </div>
 
+> **Fork note (三开自用优化版)**: this repository is based on `Wei-Shaw/sub2api` v0.2.26 and keeps only two fork features: **Pelican IQ tests** (account scheduled tests, group tests and the user showcase) and the **account model whitelist tools** (per-model availability test, remove unavailable models, candy IQ test, upstream model sync). Everything else follows upstream.
+
 ## ⚠️ Important Notice
 
 Please read the following carefully before using this project:
