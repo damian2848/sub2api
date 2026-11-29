@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
@@ -30,26 +29,6 @@ type pelicanTestUsage struct {
 	inputSeen   bool
 	outputSeen  bool
 	complete    bool
-}
-
-func startPelicanTestStream(c *gin.Context, protocol string) *pelicanTestUsage {
-	if c.Request == nil {
-		return nil
-	}
-	return startPelicanTestUsage(c.Request.Context(), protocol)
-}
-
-func recordPelicanTestSSE(ctx context.Context, protocol, model string, body []byte) {
-	u := startPelicanTestUsage(ctx, protocol)
-	if u == nil {
-		return
-	}
-	u.model = model
-	for _, line := range strings.Split(string(body), "\n") {
-		if data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:"); ok {
-			u.read(strings.TrimSpace(data))
-		}
-	}
 }
 
 func pelicanUsageFromContext(ctx context.Context) *pelicanTestUsageCollector {

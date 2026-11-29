@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -52,14 +51,6 @@ func normalizePelicanReasoningEffort(value string) string {
 	}
 }
 
-func pelicanTestRequested(c *gin.Context) bool {
-	if c == nil || c.Request == nil {
-		return false
-	}
-	_, ok := pelicanTestOptionsFromContext(c.Request.Context())
-	return ok
-}
-
 func createPelicanClaudePayload(modelID, prompt, reasoningEffort string) (map[string]any, error) {
 	payload, err := createTestPayload(modelID)
 	if err != nil {
@@ -91,21 +82,6 @@ func pelicanClaudeEffort(modelID, reasoningEffort string) string {
 		if level == effort {
 			return effort
 		}
-	}
-	return ""
-}
-
-// pelicanClaudeStopFailure explains an answer that ended unfinished: thinking and
-// the reply share max_tokens, and a refusal can arrive before any text.
-func pelicanClaudeStopFailure(stopReason, category string) string {
-	switch stopReason {
-	case "max_tokens":
-		return pelicanErrMaxTokens
-	case "refusal":
-		if category != "" {
-			return fmt.Sprintf("%s (category: %s)", pelicanErrRefused, category)
-		}
-		return pelicanErrRefused
 	}
 	return ""
 }
