@@ -95,7 +95,11 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 
 	now := time.Now()
 	if s.groupTests != nil {
-		s.groupTests.RunDue(ctx, now)
+		// Group samples can take minutes; never block account plans on them.
+		go func() {
+			defer func() { _ = recover() }()
+			s.groupTests.RunDue(context.Background(), now)
+		}()
 	}
 	plans, err := s.planRepo.ListDue(ctx, now)
 	if err != nil {
