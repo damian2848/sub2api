@@ -25,7 +25,7 @@
 | 模型白名单 | 仅选择与保存模型清单 | 增加逐模型可用性测试、移除不可用模型、测智、同步上游模型 |
 | 公开接口 | 官方既有接口 | 新增只读 `GET /api/v1/public/pelican-showcase` |
 | 数据库迁移 | 官方迁移 | 在官方迁移之后追加 `262`–`265`（鹈鹕测智） |
-| 版本号 | 官方发版号 | 与上游保持一致（当前 `0.2.26`），不另立版本线 |
+| 版本号 | 官方发版号 | 基线跟随上游 `0.2.26`，二开发布使用 `-erkai.N` 后缀（当前 `0.2.26-erkai.1`） |
 | 其他功能 | 原生 | 不改、不重复实现；随上游同步 |
 | 分支 | 官方多分支 | 仅 `main` |
 | 代码增量 | — | `backend/internal/service/pelican_*`、`backend/internal/repository/pelican_*`、`frontend/src/views/**/Pelican*`、`docs/pelican-*` |
