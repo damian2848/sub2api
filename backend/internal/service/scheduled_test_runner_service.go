@@ -100,6 +100,10 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 			defer func() { _ = recover() }()
 			s.groupTests.RunDue(context.Background(), now)
 		}()
+		go func() {
+			defer func() { _ = recover() }()
+			s.groupTests.Cleanup(context.Background(), now)
+		}()
 	}
 	plans, err := s.planRepo.ListDue(ctx, now)
 	if err != nil {
