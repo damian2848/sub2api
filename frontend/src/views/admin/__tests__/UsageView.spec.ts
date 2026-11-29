@@ -34,6 +34,8 @@ const messages: Record<string, string> = {
   'admin.usage.failedToLoadUser': 'Failed to load user',
   'admin.usage.user': 'User',
   'admin.usage.username': 'Username',
+  'admin.usage.cacheCreationTokens': 'Cache Creation Tokens',
+  'usage.cacheHitRate': 'Cache hit rate',
 	'admin.usage.requestId': 'Request ID',
 	'admin.usage.upstreamRequestId': 'Upstream ID',
 	'usage.requestedModel': 'Requested model',
@@ -606,6 +608,44 @@ describe('admin UsageView request ID column visibility', () => {
       expect.arrayContaining([expect.objectContaining({ key: 'username' })]),
     )
   })
+
+  it('shows cache_hit_rate column right after tokens by default and allows hiding it from column settings', async () => {
+    const wrapper = mount(UsageView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          UsageStatsCards: true,
+          UsageFilters: UsageFiltersStub,
+          UsageTable: UsageTableStub,
+          UsageExportProgress: true,
+          UsageCleanupDialog: true,
+          UserBalanceHistoryModal: true,
+          AuditLogModal: true,
+          Pagination: true,
+          Select: true,
+          DateRangePicker: true,
+          Icon: true,
+          TokenUsageTrend: true,
+          ModelDistributionChart: true,
+          GroupDistributionChart: true,
+          EndpointDistributionChart: true,
+          UserTokenRanking: true,
+        },
+      },
+    })
+    await wrapper.vm.$nextTick()
+
+    const usageTable = wrapper.findComponent(UsageTableStub)
+    const keys = usageTable.props('columns').map((col: { key: string }) => col.key)
+    expect(keys.indexOf('cache_hit_rate')).toBe(keys.indexOf('tokens') + 1)
+
+    await wrapper.get('button[title="admin.users.columnSettings"]').trigger('click')
+    await wrapper.get('[data-testid="usage-column-toggle-cache_hit_rate"]').trigger('click')
+
+    expect(usageTable.props('columns')).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'cache_hit_rate' })]),
+    )
+  })
 })
 
 describe('admin UsageView handleUserClick', () => {
@@ -842,6 +882,9 @@ describe('admin UsageView model audit export', () => {
 		const row = sheetAddAoa.mock.calls[0][1][0]
 		expect(row.slice(1, 3)).toEqual(['alice@test.com', 'Alice'])
 		expect(row.slice(5, 9)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
+		const cacheHitRateIndex = headers.indexOf('Cache hit rate')
+		expect(cacheHitRateIndex).toBe(headers.indexOf('Cache Creation Tokens') + 1)
+		expect(row[cacheHitRateIndex]).toBe('0.0%')
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})
 })

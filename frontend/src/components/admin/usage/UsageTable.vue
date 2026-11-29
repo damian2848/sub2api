@@ -219,6 +219,33 @@
           </div>
         </template>
 
+        <template #cell-cache_hit_rate="{ row }">
+          <div
+            v-if="cacheHitRateInfo(row)"
+            data-testid="cache-hit-rate-cell"
+            class="inline-flex items-center gap-2.5"
+            :title="cacheHitRateTitle(row)"
+          >
+            <div class="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+              <div
+                data-testid="cache-hit-rate-bar"
+                class="h-full rounded-full bg-violet-500 transition-all"
+                :style="{ width: `${cacheHitRateInfo(row)!.percent}%` }"
+              ></div>
+            </div>
+            <span
+              data-testid="cache-hit-rate-value"
+              class="text-sm font-medium tabular-nums"
+              :class="cacheHitRateInfo(row)!.percent > 0
+                ? 'text-purple-600 dark:text-purple-400'
+                : 'text-gray-400 dark:text-gray-500'"
+            >
+              {{ formatCacheHitRate(row) }}
+            </span>
+          </div>
+          <span v-else data-testid="cache-hit-rate-empty" class="text-sm text-gray-400 dark:text-gray-500">-</span>
+        </template>
+
         <template #cell-cost="{ row }">
           <div class="text-sm">
             <div class="flex items-center gap-1.5">
@@ -409,6 +436,14 @@
               <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
             </div>
+            <div
+              v-if="tokenTooltipData && formatCacheHitRate(tokenTooltipData) !== null"
+              data-testid="token-tooltip-cache-hit-rate"
+              class="flex items-center justify-between gap-4"
+            >
+              <span class="text-gray-400">{{ t('usage.cacheHitRate') }}</span>
+              <span class="font-medium tabular-nums text-purple-400">{{ formatCacheHitRate(tokenTooltipData) }}</span>
+            </div>
           </div>
           <div class="flex items-center justify-between gap-6 border-t border-gray-700 pt-1.5">
             <span class="text-gray-400">{{ t('usage.totalTokens') }}</span>
@@ -566,6 +601,7 @@ import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { getTooltipPosition } from '@/utils/floatingPanel'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
+import { computeCacheHitRate, formatCacheHitRate } from '@/utils/cacheHitRate'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
@@ -678,6 +714,14 @@ const modelAuditTitle = (row: AdminUsageLog): string => [
   `${t('usage.sentUpstreamModel')}: ${sentUpstreamModel(row) || '-'}`,
   `${t('usage.upstreamResponseModel')}: ${row.upstream_response_model || '-'}`,
 ].join('\n')
+
+const cacheHitRateInfo = (row: AdminUsageLog) => computeCacheHitRate(row)
+
+const cacheHitRateTitle = (row: AdminUsageLog): string | undefined => {
+  const info = computeCacheHitRate(row)
+  if (!info) return undefined
+  return `${t('usage.cacheHitRate')}: ${info.percent.toFixed(1)}% (${t('admin.usage.cacheReadTokens')}: ${info.read.toLocaleString()} / ${info.totalPrompt.toLocaleString()})`
+}
 
 const currentPageIps = computed(() =>
   Array.from(new Set(props.data.map((row) => row.ip_address).filter((ip): ip is string => Boolean(ip))))

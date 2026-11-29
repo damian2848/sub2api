@@ -40,6 +40,8 @@ const messages: Record<string, string> = {
   'admin.usage.outputCost': 'Output Cost',
   'admin.usage.cacheCreationCost': 'Cache Creation Cost',
   'admin.usage.cacheReadCost': 'Cache Read Cost',
+  'admin.usage.cacheReadTokens': 'Cache Read Tokens',
+  'usage.cacheHitRate': 'Cache hit rate',
   'usage.inputTokenPrice': 'Input price',
   'usage.outputTokenPrice': 'Output price',
   'usage.perMillionTokens': '/ 1M tokens',
@@ -1043,5 +1045,97 @@ describe('admin UsageTable username column', () => {
     expect(wrapper.get('[data-request-id="req-with-username"]').text()).toBe('Alice')
     expect(wrapper.get('[data-request-id="req-empty-username"]').text()).toBe('-')
     expect(wrapper.get('[data-request-id="req-no-user"]').text()).toBe('-')
+  })
+})
+
+describe('admin UsageTable cache hit rate column', () => {
+  const DataTableStubWithCacheRate = {
+    props: ['data'],
+    template: `
+      <div>
+        <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+          <slot name="cell-tokens" :row="row" />
+          <slot name="cell-cache_hit_rate" :row="row" />
+        </div>
+      </div>
+    `,
+  }
+
+  it('renders purple progress bar and percentage for cached rows, muted 0.0% for zero-hit rows, and "-" when not applicable', async () => {
+    const cachedRow = {
+      ...baseImageRow,
+      request_id: 'req-cached',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 57,
+      output_tokens: 186,
+      cache_read_tokens: 64800,
+      cache_creation_tokens: 434,
+    }
+    const zeroHitRow = {
+      ...baseImageRow,
+      request_id: 'req-zero-hit',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 500,
+      output_tokens: 100,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 100,
+    }
+    const zeroPromptRow = {
+      ...baseImageRow,
+      request_id: 'req-zero-prompt',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 0,
+      output_tokens: 50,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+    }
+
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [cachedRow, zeroHitRow, baseImageRow, zeroPromptRow],
+        loading: false,
+        columns: [
+          { key: 'tokens', label: 'Tokens' },
+          { key: 'cache_hit_rate', label: 'Cache hit rate' },
+        ],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStubWithCacheRate,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const cachedCell = wrapper.get('[data-request-id="req-cached"] [data-testid="cache-hit-rate-cell"]')
+    const cachedValue = cachedCell.get('[data-testid="cache-hit-rate-value"]')
+    const cachedBar = cachedCell.get('[data-testid="cache-hit-rate-bar"]')
+    expect(cachedValue.text()).toBe('99.2%')
+    expect(cachedValue.classes()).toContain('text-purple-600')
+    expect(cachedBar.attributes('style')).toContain('width: 99.247')
+
+    const zeroCell = wrapper.get('[data-request-id="req-zero-hit"] [data-testid="cache-hit-rate-cell"]')
+    const zeroValue = zeroCell.get('[data-testid="cache-hit-rate-value"]')
+    const zeroBar = zeroCell.get('[data-testid="cache-hit-rate-bar"]')
+    expect(zeroValue.text()).toBe('0.0%')
+    expect(zeroValue.classes()).toContain('text-gray-400')
+    expect(zeroBar.attributes('style')).toContain('width: 0%')
+
+    expect(wrapper.get('[data-request-id="req-admin-image"] [data-testid="cache-hit-rate-empty"]').text()).toBe('-')
+    expect(wrapper.get('[data-request-id="req-zero-prompt"] [data-testid="cache-hit-rate-empty"]').text()).toBe('-')
+
+    // Hover token tooltip trigger on cached row shows cache hit rate inside tooltip
+    const tooltipTrigger = wrapper.get('[data-request-id="req-cached"] .group.relative')
+    await tooltipTrigger.trigger('mouseenter')
+    await nextTick()
+
+    const tooltipRate = wrapper.get('[data-testid="token-tooltip-cache-hit-rate"]')
+    expect(tooltipRate.text()).toContain('Cache hit rate')
+    expect(tooltipRate.text()).toContain('99.2%')
   })
 })
