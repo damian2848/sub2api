@@ -670,8 +670,10 @@ func ProvideScheduledTestRunnerService(
 	accountTestSvc *AccountTestService,
 	rateLimitSvc *RateLimitService,
 	cfg *config.Config,
+	pelicanGroupTests *PelicanGroupTestService,
 ) *ScheduledTestRunnerService {
 	svc := NewScheduledTestRunnerService(planRepo, scheduledSvc, accountTestSvc, rateLimitSvc, cfg)
+	svc.groupTests = pelicanGroupTests
 	svc.Start()
 	return svc
 }
@@ -865,6 +867,8 @@ func ProvideAPIKeyService(
 
 // ProviderSet is the Wire provider set for all services
 var ProviderSet = wire.NewSet(
+	NewPelicanShowcaseService,
+	NewPelicanGroupTestService,
 	// Core services
 	ProvideAuthService,
 	NewPasskeyService,

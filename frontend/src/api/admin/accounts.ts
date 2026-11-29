@@ -3,8 +3,10 @@
  * Handles AI platform account management for administrators
  */
 
-import { apiClient } from '../client'
+import { apiClient, buildApiUrl } from '../client'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
+import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
+import { questionPrompt, questionContract } from '@/utils/intelligenceTest'
 import type {
   Account,
   AccountListItem,
@@ -310,6 +312,188 @@ export async function testAccount(id: number): Promise<{
   return data
 }
 
+
+/**
+ * Run the account test (SSE stream) against a single model and report only the outcome.
+ * Used by the model whitelist selector to mark each model as usable or not.
+ */
+export async function testAccountModel(
+  id: number,
+  modelId: string,
+  signal?: AbortSignal
+): Promise<{ success: boolean; error?: string; unverified?: boolean }> {
+  try {
+    const response = await fetch(buildApiUrl(`/admin/accounts/${id}/test`), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ model_id: modelId, prompt: '', mode: 'default', skip_recovery: true, verify_model: true }),
+      signal
+    })
+    if (!response.ok) {
+      return { success: false, error: `HTTP ${response.status}` }
+    }
+    const reader = response.body?.getReader()
+    if (!reader) return { success: false, error: 'No response body' }
+
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let result: { success: boolean; error?: string } | null = null
+    let failure: { success: boolean; error?: string; unverified?: boolean } | null = null
+    const handleLine = (line: string) => {
+      if (!line.startsWith('data: ')) return
+      const jsonStr = line.slice(6).trim()
+      if (!jsonStr) return
+      try {
+        const event = JSON.parse(jsonStr)
+        if (event.type === 'model_check' && event.status !== 'verified') {
+          failure = {
+            success: false,
+            error: event.error || 'Model identity could not be verified',
+            ...(event.status === 'unverified' ? { unverified: true } : {})
+          }
+        } else if (event.type === 'test_complete') {
+          result = event.success
+            ? { success: true }
+            : { success: false, error: event.error || 'Test failed' }
+          if (!event.success) failure ??= result
+        } else if (event.type === 'error') {
+          failure ??= { success: false, error: event.error || 'Unknown error' }
+        }
+      } catch {
+        // ignore malformed events
+      }
+    }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      lines.forEach(handleLine)
+    }
+    handleLine(buffer)
+    return failure ?? result ?? { success: false, error: 'No test result received' }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+}
+
+/**
+ * Run the candy intelligence question against one model and judge its answer.
+ * The regular account test only checks whether a request can complete; this
+ * endpoint collects the generated text so the whitelist UI can distinguish a
+ * correct answer (21) from a merely reachable model.
+ */
+export async function testAccountModelIntelligence(
+  id: number,
+  modelId: string,
+  signal?: AbortSignal
+): Promise<{ success: boolean; error?: string; answer?: string }> {
+  try {
+    const response = await fetch(buildApiUrl(`/admin/accounts/${id}/pelican-test`), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
+        'Content-Type': 'application/json',
+        [ADMIN_UI_REQUEST_HEADER]: '1'
+      },
+      body: JSON.stringify({
+        model_id: modelId,
+        prompt: `${questionPrompt('candy')}\n\n${questionContract('candy')}`,
+        reasoning_effort: 'medium'
+      }),
+      signal
+    })
+    if (!response.ok) return { success: false, error: `HTTP ${response.status}` }
+    const reader = response.body?.getReader()
+    if (!reader) return { success: false, error: 'No response body' }
+
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let answer = ''
+    let completed = false
+    let streamError = ''
+    const handleLine = (line: string) => {
+      if (!line.startsWith('data:')) return
+      const json = line.replace(/^data:\s*/, '').trim()
+      if (!json) return
+      try {
+        const event = JSON.parse(json) as { type?: string; text?: string; success?: boolean; error?: string; status?: string }
+        if (event.type === 'model_check' && event.status !== 'verified') streamError = event.error || 'Model identity could not be verified'
+        if (event.type === 'content' && event.text) answer += event.text
+        if (event.type === 'test_complete') {
+          completed = true
+          if (!event.success) streamError = event.error || 'Test failed'
+        }
+        if (event.type === 'error') streamError = event.error || 'Test failed'
+      } catch {
+        // Ignore keepalive or malformed events and let the completion guard below fail safely.
+      }
+    }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      lines.forEach((line) => handleLine(line.trim()))
+    }
+    if (buffer.trim()) handleLine(buffer.trim())
+
+    const trimmedAnswer = answer.trim()
+    if (streamError) return { success: false, error: streamError, answer: trimmedAnswer }
+    if (!completed) return { success: false, error: 'No test result received', answer: trimmedAnswer }
+    if (trimmedAnswer !== '21') {
+      return { success: false, error: 'Expected answer 21', answer: trimmedAnswer }
+    }
+    return { success: true, answer: trimmedAnswer }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+}
+
+
+/** Codex state probe is not part of this build; the UI hides the probe tab. */
+export type OpenAICodexStateVerdict = 'healthy' | 'degraded' | 'inconclusive' | 'unknown'
+
+export interface OpenAICodexStateProbeResult {
+  verdict: OpenAICodexStateVerdict
+  reason: string
+  detail?: string
+  failure?: string
+  reported_model?: string
+  model?: string
+  started_at?: string
+  finished_at: string
+  latency_ms: number
+  mint_status?: number
+  continue_status?: number
+  ticket_length?: number
+  continue_ticket_length?: number
+  new_ticket?: boolean
+}
+
+export interface ModelReasoningInfo {
+  supported_reasoning_levels: string[]
+  default_reasoning_level: string
+}
+
+export async function getModelReasoning(_id: number, _model: string): Promise<ModelReasoningInfo> {
+  throw new Error('model reasoning metadata is not available')
+}
+
+export async function probeOpenAICodexState(
+  _id: number,
+  _model: string,
+  _options?: { signal?: AbortSignal }
+): Promise<OpenAICodexStateProbeResult> {
+  throw new Error('Codex state probe is not available')
+}
 /**
  * Refresh account credentials
  * @param id - Account ID
@@ -1165,6 +1349,8 @@ export const accountsAPI = {
   delete: deleteAccount,
   toggleStatus,
   testAccount,
+  testAccountModel,
+  testAccountModelIntelligence,
   refreshCredentials,
   applyOAuthCredentials,
   getStats,

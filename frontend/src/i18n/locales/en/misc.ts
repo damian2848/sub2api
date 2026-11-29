@@ -630,4 +630,5 @@ export default {
     },
   },
 
+  accountOps: { smartTitle: 'Smart operations' },
 }

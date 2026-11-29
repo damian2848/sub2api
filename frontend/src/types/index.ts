@@ -2538,6 +2538,16 @@ export interface TotpLogin2FARequest {
 
 // ==================== Scheduled Test Types ====================
 
+export interface PelicanTestConfig {
+  question_kind?: 'candy' | 'pelican' | 'state_probe' | 'random_reasoning'
+  test_channel?: 'account'
+  prompt: string
+  reasoning_effort: string
+  parallel_count: number
+  model_id?: string
+  model_ids?: string[]
+}
+
 export interface ScheduledTestPlan {
   id: number
   account_id: number
@@ -2546,6 +2556,8 @@ export interface ScheduledTestPlan {
   enabled: boolean
   max_results: number
   auto_recover: boolean
+  pelican_config?: PelicanTestConfig
+  running_until?: string | null
   last_run_at: string | null
   next_run_at: string | null
   created_at: string
@@ -2559,12 +2571,14 @@ export interface ScheduledTestResult {
   response_text: string
   error_message: string
   latency_ms: number
+  pelican_config?: PelicanTestConfig
   started_at: string
   finished_at: string
   created_at: string
 }
 
 export interface CreateScheduledTestPlanRequest {
+  pelican_config?: PelicanTestConfig
   account_id: number
   model_id: string
   cron_expression: string
@@ -2574,6 +2588,7 @@ export interface CreateScheduledTestPlanRequest {
 }
 
 export interface UpdateScheduledTestPlanRequest {
+  pelican_config?: PelicanTestConfig
   model_id?: string
   cron_expression?: string
   enabled?: boolean

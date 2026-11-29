@@ -92,3 +92,24 @@ func computeNextRun(cronExpr string, from time.Time) (time.Time, error) {
 	}
 	return sched.Next(from), nil
 }
+
+// ListPelicanHistory returns account-level Pelican results for the admin dashboard.
+func (s *ScheduledTestService) ListPelicanHistory(ctx context.Context, beforeID int64, limit int) (*PelicanHistoryPage, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	results, err := s.resultRepo.ListPelicanHistory(ctx, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	page := &PelicanHistoryPage{Items: results}
+	if len(results) > 0 {
+		page.NextCursor = results[len(results)-1].ID
+	}
+	return page, nil
+}
+
+// GetResult returns one retained result including its generated body.
+func (s *ScheduledTestService) GetResult(ctx context.Context, planID, resultID int64) (*ScheduledTestResult, error) {
+	return s.resultRepo.GetResult(ctx, planID, resultID)
+}

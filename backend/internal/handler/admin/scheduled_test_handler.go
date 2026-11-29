@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -20,20 +22,22 @@ func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService) *Sc
 }
 
 type createScheduledTestPlanRequest struct {
-	AccountID      int64  `json:"account_id" binding:"required"`
-	ModelID        string `json:"model_id"`
-	CronExpression string `json:"cron_expression" binding:"required"`
-	Enabled        *bool  `json:"enabled"`
-	MaxResults     int    `json:"max_results"`
-	AutoRecover    *bool  `json:"auto_recover"`
+	AccountID      int64                      `json:"account_id" binding:"required"`
+	ModelID        string                     `json:"model_id"`
+	CronExpression string                     `json:"cron_expression" binding:"required"`
+	Enabled        *bool                      `json:"enabled"`
+	MaxResults     int                        `json:"max_results"`
+	AutoRecover    *bool                      `json:"auto_recover"`
+	PelicanConfig  *service.PelicanTestConfig `json:"pelican_config"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	ModelID        string `json:"model_id"`
-	CronExpression string `json:"cron_expression"`
-	Enabled        *bool  `json:"enabled"`
-	MaxResults     int    `json:"max_results"`
-	AutoRecover    *bool  `json:"auto_recover"`
+	ModelID        string                     `json:"model_id"`
+	CronExpression string                     `json:"cron_expression"`
+	Enabled        *bool                      `json:"enabled"`
+	MaxResults     int                        `json:"max_results"`
+	AutoRecover    *bool                      `json:"auto_recover"`
+	PelicanConfig  *service.PelicanTestConfig `json:"pelican_config"`
 }
 
 // ListByAccount GET /admin/accounts/:id/scheduled-test-plans
@@ -72,6 +76,14 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 	}
 	if req.AutoRecover != nil {
 		plan.AutoRecover = *req.AutoRecover
+	}
+	if req.PelicanConfig != nil {
+		cfg, err := normalizePelicanPlanConfig(req.PelicanConfig)
+		if err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		plan.PelicanConfig = cfg
 	}
 
 	created, err := h.scheduledTestSvc.CreatePlan(c.Request.Context(), plan)
@@ -117,6 +129,14 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 	if req.AutoRecover != nil {
 		existing.AutoRecover = *req.AutoRecover
 	}
+	if req.PelicanConfig != nil {
+		cfg, err := normalizePelicanPlanConfig(req.PelicanConfig)
+		if err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		existing.PelicanConfig = cfg
+	}
 
 	updated, err := h.scheduledTestSvc.UpdatePlan(c.Request.Context(), existing)
 	if err != nil {
@@ -160,4 +180,63 @@ func (h *ScheduledTestHandler) ListResults(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, results)
+}
+
+// GetResult GET /admin/scheduled-test-plans/:id/results/:resultID
+func (h *ScheduledTestHandler) GetResult(c *gin.Context) {
+	planID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "invalid plan id")
+		return
+	}
+	resultID, err := strconv.ParseInt(c.Param("resultID"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "invalid result id")
+		return
+	}
+	result, err := h.scheduledTestSvc.GetResult(c.Request.Context(), planID, resultID)
+	if err != nil {
+		response.NotFound(c, "result not found")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// ListPelicanHistory returns account-independent summaries for the record dashboard.
+func (h *ScheduledTestHandler) ListPelicanHistory(c *gin.Context) {
+	beforeID, err := strconv.ParseInt(c.DefaultQuery("before_id", "0"), 10, 64)
+	if err != nil || beforeID < 0 {
+		response.BadRequest(c, "invalid before_id")
+		return
+	}
+	page, err := h.scheduledTestSvc.ListPelicanHistory(c.Request.Context(), beforeID, 100)
+	if err != nil {
+		response.InternalError(c, "Failed to load pelican history")
+		return
+	}
+	c.JSON(http.StatusOK, page)
+}
+
+func normalizePelicanPlanConfig(cfg *service.PelicanTestConfig) (*service.PelicanTestConfig, error) {
+	out := *cfg
+	out.Prompt = strings.TrimSpace(out.Prompt)
+	if out.Prompt == "" {
+		return nil, errors.New("pelican prompt is required")
+	}
+	if out.ParallelCount < 1 {
+		out.ParallelCount = 1
+	}
+	if out.ParallelCount > 8 {
+		out.ParallelCount = 8
+	}
+	switch strings.ToLower(strings.TrimSpace(out.ReasoningEffort)) {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+		out.ReasoningEffort = strings.ToLower(strings.TrimSpace(out.ReasoningEffort))
+	default:
+		out.ReasoningEffort = ""
+	}
+	if out.QuestionKind == "" {
+		out.QuestionKind = "pelican"
+	}
+	return &out, nil
 }

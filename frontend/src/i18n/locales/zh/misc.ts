@@ -654,4 +654,5 @@ export default {
     },
   },
 
+  accountOps: { smartTitle: '智能运维' },
 }

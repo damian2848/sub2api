@@ -20,6 +20,11 @@ func RegisterUserRoutes(
 	authenticated := v1.Group("")
 	authenticated.Use(gin.HandlerFunc(jwtAuth))
 	authenticated.Use(middleware.BackendModeUserGuard(settingService))
+	showcase := authenticated.Group("/pelican-showcase")
+	{
+		showcase.GET("", h.PelicanShowcase.List)
+		showcase.GET("/items/:id", h.PelicanShowcase.GetItem)
+	}
 	// 面板全局按用户限流：防止单个账号高频刷接口打爆数据库
 	authenticated.Use(panelRateLimiter.Global())
 	// 用户管理面变更类操作入审计（含 TOTP 启用/禁用、step-up 验证、密码修改等安全事件）
