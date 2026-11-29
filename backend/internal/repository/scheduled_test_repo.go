@@ -211,6 +211,17 @@ func (r *scheduledTestResultRepository) PruneOldResults(ctx context.Context, pla
 	return err
 }
 
+// PruneExpiredPelican also prunes paused plans; bounded batches avoid long
+// transactions on large histories.
+func (r *scheduledTestResultRepository) PruneExpiredPelican(ctx context.Context, before time.Time) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM scheduled_test_results WHERE id IN (
+ SELECT results.id FROM scheduled_test_results results
+ JOIN scheduled_test_plans plans ON plans.id = results.plan_id
+ WHERE plans.pelican_config IS NOT NULL AND results.created_at < $1
+ ORDER BY results.created_at LIMIT 1000)`, before)
+	return err
+}
+
 func (r *scheduledTestResultRepository) GetResult(ctx context.Context, planID, resultID int64) (*service.ScheduledTestResult, error) {
 	out := &service.ScheduledTestResult{}
 	var config []byte

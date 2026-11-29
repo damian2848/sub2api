@@ -79,6 +79,7 @@ type ScheduledTestResultRepository interface {
 	Create(ctx context.Context, result *ScheduledTestResult) (*ScheduledTestResult, error)
 	ListByPlanID(ctx context.Context, planID int64, limit int) ([]*ScheduledTestResult, error)
 	PruneOldResults(ctx context.Context, planID int64, keepCount int) error
+	PruneExpiredPelican(ctx context.Context, before time.Time) error
 	GetResult(ctx context.Context, planID, resultID int64) (*ScheduledTestResult, error)
 	ListPelicanHistory(ctx context.Context, beforeID int64, limit int) ([]*PelicanHistoryResult, error)
 }

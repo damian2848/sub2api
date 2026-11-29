@@ -94,6 +94,9 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 	defer cancel()
 
 	now := time.Now()
+	if err := s.scheduledSvc.resultRepo.PruneExpiredPelican(ctx, now.Add(-7*24*time.Hour)); err != nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] pelican history cleanup error: %v", err)
+	}
 	if s.groupTests != nil {
 		// Group samples can take minutes; never block account plans on them.
 		go func() {
