@@ -62,6 +62,19 @@ func (s *AccountTestService) RunPelicanBackground(ctx context.Context, accountID
 		output = ""
 		message = pelicanErrHistoryLimit
 	}
+	// Group tests need token usage to price each attempt; the captured stream is
+	// the same SSE a real request would produce, so parse it after the fact.
+	if pelicanUsageFromContext(ctx) != nil {
+		u := startPelicanTestUsage(ctx, "pelican")
+		if u != nil {
+			u.model = model
+			for _, line := range strings.Split(w.Body.String(), "\n") {
+				if data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:"); ok {
+					u.read(strings.TrimSpace(data))
+				}
+			}
+		}
+	}
 	status := "success"
 	if message != "" {
 		status = "failed"
