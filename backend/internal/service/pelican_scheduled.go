@@ -252,10 +252,14 @@ func isBuiltinCandyPlan(cfg *PelicanTestConfig) bool {
 	return cfg != nil && strings.TrimSpace(cfg.Prompt) == strings.TrimSpace(CandyPrompt)
 }
 
+func isCandyPlan(cfg *PelicanTestConfig) bool {
+	return cfg != nil && (cfg.QuestionKind == "candy" || isBuiltinCandyPlan(cfg))
+}
+
 // Missing kind preserves HTML validation for saved plans from older versions.
 func intelligenceTestPrompt(cfg *PelicanTestConfig) string {
 	contract := PelicanDeliveryContract
-	if cfg.QuestionKind == "candy" || isBuiltinCandyPlan(cfg) {
+	if isCandyPlan(cfg) {
 		contract = "只输出最终整数，不要解释。"
 	}
 	return cfg.Prompt + "\n\n" + contract
@@ -265,10 +269,13 @@ func intelligenceTestOutputError(cfg *PelicanTestConfig, output string) string {
 	if strings.TrimSpace(output) == "" {
 		return pelicanErrEmptyOutput
 	}
-	if isBuiltinCandyPlan(cfg) && !CandyAnswerCorrect(output) {
-		return "answer_mismatch: expected 21"
+	if isCandyPlan(cfg) {
+		if !CandyAnswerCorrect(output) {
+			return "answer_mismatch: expected 21"
+		}
+		return ""
 	}
-	if cfg.QuestionKind != "candy" && !isBuiltinCandyPlan(cfg) && !pelicanHTMLPattern.MatchString(output) {
+	if !pelicanHTMLPattern.MatchString(output) {
 		return "Model did not return HTML or SVG"
 	}
 	return ""
