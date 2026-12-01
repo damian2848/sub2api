@@ -168,6 +168,20 @@ type upstreamBillingProbeHTTPStub struct {
 }
 
 func (u *upstreamBillingProbeHTTPStub) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+	if req != nil && req.URL != nil && strings.HasSuffix(req.URL.Path, "/v1/usage") {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"mode":"unrestricted",
+				"isValid":true,
+				"planName":"钱包余额",
+				"remaining":128.5,
+				"unit":"USD",
+				"balance":128.5
+			}`)),
+		}, nil
+	}
 	u.calls.Add(1)
 	active := u.active.Add(1)
 	defer u.active.Add(-1)
@@ -337,10 +351,12 @@ func TestUpstreamBillingProbeSuccessPersistsSanitizedSnapshot(t *testing.T) {
 	require.Equal(t, 0.6, *account.RateMultiplier)
 	require.NotNil(t, snapshot.SyncedRateMultiplier)
 	require.Equal(t, 0.6, *snapshot.SyncedRateMultiplier)
-	require.Equal(t, "https://upstream.example/v1/sub2api/billing", upstream.lastReq.URL.String())
-	require.Equal(t, http.MethodGet, upstream.lastReq.Method)
-	require.Equal(t, "Bearer sk-sensitive", upstream.lastReq.Header.Get("Authorization"))
-	require.True(t, HTTPUpstreamRedirectsDisabled(upstream.lastReq.Context()))
+	require.Len(t, upstream.requests, 2)
+	require.Equal(t, "https://upstream.example/v1/sub2api/billing", upstream.requests[0].URL.String())
+	require.Equal(t, "https://upstream.example/v1/usage?days=1", upstream.requests[1].URL.String())
+	require.Equal(t, http.MethodGet, upstream.requests[0].Method)
+	require.Equal(t, "Bearer sk-sensitive", upstream.requests[0].Header.Get("Authorization"))
+	require.True(t, HTTPUpstreamRedirectsDisabled(upstream.requests[0].Context()))
 
 	persisted := decodeUpstreamBillingProbeSnapshot(account.Extra)
 	require.NotNil(t, persisted)
@@ -376,7 +392,9 @@ func TestUpstreamBillingProbeAdaptiveCNUsesChatProtocolBaseURL(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
-	require.Equal(t, "https://chat-relay.example/v1/sub2api/billing", upstream.lastReq.URL.String())
+	require.Len(t, upstream.requests, 2)
+	require.Equal(t, "https://chat-relay.example/v1/sub2api/billing", upstream.requests[0].URL.String())
+	require.Equal(t, "https://chat-relay.example/v1/usage?days=1", upstream.requests[1].URL.String())
 }
 
 func TestUpstreamBillingProbeSyncsResolvedRateForAllAPIKeyPlatforms(t *testing.T) {
@@ -1353,11 +1371,95 @@ func TestUpstreamBillingGroupSyncSharesOneProbeAndPreservesLocalFields(t *testin
 			snapshot, err := svc.probeScheduledAccount(context.Background(), account.ID, 30)
 			require.NoError(t, err)
 			require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
-			require.Len(t, upstream.requests, 1)
-			require.Equal(t, tt.groupSync, upstream.lastReq.URL.Query().Get("include") == "group")
+			require.Len(t, upstream.requests, 2)
+			require.Equal(t, tt.groupSync, upstream.requests[0].URL.Query().Get("include") == "group")
+			require.Equal(t, "https://upstream.example/v1/usage?days=1", upstream.requests[1].URL.String())
 			require.Equal(t, tt.wantName, account.Name)
 			require.Equal(t, tt.wantNotes, *account.Notes)
 			require.Equal(t, tt.wantRate, *account.RateMultiplier)
+		})
+	}
+}
+
+func TestUpstreamBillingProbeFetchesAndPersistsUpstreamUsageBalance(t *testing.T) {
+	tests := []struct {
+		name        string
+		usageStatus int
+		usageBody   string
+		wantBalance *float64
+	}{
+		{
+			name:        "wallet balance",
+			usageStatus: http.StatusOK,
+			usageBody:   `{"mode":"unrestricted","isValid":true,"planName":"钱包余额","remaining":345.67,"unit":"USD","balance":345.67}`,
+			wantBalance: f64p(345.67),
+		},
+		{
+			name:        "negative overdraft wallet balance",
+			usageStatus: http.StatusOK,
+			usageBody:   `{"mode":"unrestricted","isValid":true,"planName":"钱包余额","remaining":-0.42,"unit":"USD","balance":-0.42}`,
+			wantBalance: f64p(-0.42),
+		},
+		{
+			name:        "quota limited key remaining",
+			usageStatus: http.StatusOK,
+			usageBody:   `{"mode":"quota_limited","isValid":true,"status":"active","quota":{"limit":100,"used":20.5,"remaining":79.5,"unit":"USD"},"remaining":79.5,"unit":"USD"}`,
+			wantBalance: f64p(79.5),
+		},
+		{
+			name:        "unlimited subscription remaining -1 is omitted",
+			usageStatus: http.StatusOK,
+			usageBody:   `{"mode":"unrestricted","isValid":true,"planName":"gpt-pro","remaining":-1,"unit":"USD","subscription":{}}`,
+			wantBalance: nil,
+		},
+		{
+			name:        "usage endpoint failure does not fail billing probe",
+			usageStatus: http.StatusInternalServerError,
+			usageBody:   `{"error":"usage down"}`,
+			wantBalance: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			account := &Account{
+				ID:       88,
+				Platform: PlatformOpenAI,
+				Type:     AccountTypeAPIKey,
+				Status:   StatusActive,
+				Credentials: map[string]any{
+					"api_key":  "sk-balance-test",
+					"base_url": "https://upstream.example/v1",
+				},
+			}
+			repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+			upstream := &httpUpstreamRecorder{
+				responses: []*http.Response{
+					{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       upstreamBillingProbeValidBody(),
+					},
+					{
+						StatusCode: tt.usageStatus,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(tt.usageBody)),
+					},
+				},
+			}
+			svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+
+			snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+			require.NoError(t, err)
+			require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
+			require.Len(t, upstream.requests, 2)
+			require.Equal(t, "https://upstream.example/v1/sub2api/billing", upstream.requests[0].URL.String())
+			require.Equal(t, "https://upstream.example/v1/usage?days=1", upstream.requests[1].URL.String())
+			if tt.wantBalance == nil {
+				require.NotContains(t, snapshot.Data, "balance")
+			} else {
+				require.Equal(t, *tt.wantBalance, snapshot.Data["balance"])
+			}
 		})
 	}
 }

@@ -2,12 +2,22 @@
   <div v-if="eligible" class="flex h-6 min-w-[7rem] items-center gap-1">
     <HelpTooltip class="-ml-1" width-class="w-max max-w-[calc(100vw-2rem)]" data-testid="upstream-billing-details">
       <template #trigger>
-        <span
-          class="cursor-help border-b border-dotted border-gray-300 text-sm font-medium dark:border-dark-600"
-          :class="hasEffectiveRate ? 'font-mono text-gray-800 dark:text-gray-200' : statusClass || 'text-gray-400 dark:text-gray-500'"
-          data-testid="upstream-billing-rate"
-        >
-          {{ primaryValue }}
+        <span class="inline-flex cursor-help items-center gap-1.5 border-b border-dotted border-gray-300 dark:border-dark-600">
+          <span
+            class="text-sm font-medium"
+            :class="hasEffectiveRate ? 'font-mono text-gray-800 dark:text-gray-200' : statusClass || 'text-gray-400 dark:text-gray-500'"
+            data-testid="upstream-billing-rate"
+          >
+            {{ primaryValue }}
+          </span>
+          <span
+            v-if="hasEffectiveRate && formattedBalance"
+            class="font-mono text-xs font-medium"
+            :class="balanceClass"
+            data-testid="upstream-billing-balance"
+          >
+            {{ formattedBalance }}
+          </span>
         </span>
       </template>
       <div class="space-y-1">
@@ -29,11 +39,17 @@
             }}
           </p>
           <p>{{ t('admin.accounts.upstreamBilling.effectiveRate', { value: currentEffectiveRate ?? '-' }) }}</p>
+          <p v-if="formattedBalance" data-testid="upstream-billing-tooltip-balance">
+            {{ t('admin.accounts.upstreamBilling.balance', { value: formattedBalance }) }}
+          </p>
           <p>{{ t('admin.accounts.upstreamBilling.updatedAt', { value: formatDate(snapshot?.received_at) }) }}</p>
         </template>
         <template v-else-if="stale && lastDetectedRate != null">
           <p data-testid="upstream-billing-last-rate">
             {{ t('admin.accounts.upstreamBilling.lastDetectedRate', { value: lastDetectedRate }) }}
+          </p>
+          <p v-if="formattedBalance" data-testid="upstream-billing-tooltip-balance">
+            {{ t('admin.accounts.upstreamBilling.balance', { value: formattedBalance }) }}
           </p>
           <p data-testid="upstream-billing-last-time">
             {{ t('admin.accounts.upstreamBilling.lastDetectedAt', { value: formatDate(snapshot?.received_at) }) }}
@@ -210,6 +226,24 @@ const statusClass = computed(() => {
 })
 const hasEffectiveRate = computed(() => effectiveRate.value !== '-')
 const primaryValue = computed(() => hasEffectiveRate.value ? effectiveRate.value : statusLabel.value || '-')
+const upstreamBalance = computed(() => {
+  const value = data.value?.balance
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+})
+const formattedBalance = computed(() => {
+  const value = upstreamBalance.value
+  if (value == null) return null
+  const abs = Math.abs(value)
+  const digits = abs > 0 && abs < 0.01 ? abs.toFixed(4).replace(/0+$/, '') : abs.toFixed(2)
+  return value < 0 ? `-$${digits}` : `$${digits}`
+})
+const balanceClass = computed(() => {
+  const value = upstreamBalance.value
+  if (value == null) return ''
+  if (value <= 0) return 'text-red-600 dark:text-red-400'
+  if (value < 10) return 'text-amber-600 dark:text-amber-400'
+  return 'text-emerald-600 dark:text-emerald-400'
+})
 const formatDate = (value?: string) => value
   ? new Date(value).toLocaleString(undefined, {
       month: '2-digit',

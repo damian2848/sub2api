@@ -1103,6 +1103,7 @@ export interface UpstreamBillingData {
   peak_rate_multiplier?: number
   applied_peak_multiplier?: number
   effective_rate_multiplier: number
+  balance?: number
   timezone?: string
   observed_at: string
 }

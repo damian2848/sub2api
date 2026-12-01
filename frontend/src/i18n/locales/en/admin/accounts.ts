@@ -481,6 +481,7 @@ export default {
         peakRate: 'Peak: {start}-{end}, {value}x ({timezone})',
         noPeakRate: 'Peak rate: disabled',
         effectiveRate: 'Current rate: {value}x',
+        balance: 'Upstream balance: {value}',
         updatedAt: 'Updated: {value}',
         nextProbeAt: 'Next probe: {value}',
         lastDetectedRate: 'Last detected rate: {value}x',

@@ -357,4 +357,56 @@ describe('UpstreamBillingRateCell', () => {
     )
     expect(wrapper.text()).not.toContain('-admin.accounts.upstreamBilling.unsupported')
   })
+
+  it('displays upstream site balance inline and in tooltip with threshold colors', async () => {
+    const accountWithBalance = (balance?: number, freshUntil = '2026-07-14T00:00:00Z') =>
+      makeAccount({
+        extra: {
+          upstream_billing_probe_enabled: true,
+          upstream_billing_probe: {
+            status: 'ok',
+            data: balance === undefined ? billingData : { ...billingData, balance },
+            received_at: '2026-07-13T00:00:00Z',
+            fresh_until: freshUntil,
+            last_attempt_at: '2026-07-13T00:00:00Z',
+            next_probe_at: '2026-07-13T00:30:00Z'
+          }
+        }
+      })
+
+    const wrapper = mount(UpstreamBillingRateCell, {
+      attachTo: document.body,
+      props: {
+        account: accountWithBalance(128.5),
+        now: Date.now()
+      }
+    })
+
+    expect(wrapper.get('[data-testid="upstream-billing-rate"]').text()).toBe('0.60x')
+    const balanceEl = wrapper.get('[data-testid="upstream-billing-balance"]')
+    expect(balanceEl.text()).toBe('$128.50')
+    expect(balanceEl.classes()).toContain('text-emerald-600')
+
+    await wrapper.get('[data-testid="upstream-billing-details"]').trigger('mouseenter')
+    await flushPromises()
+    const tooltips = document.body.querySelectorAll('[role="tooltip"]')
+    const tooltip = tooltips[tooltips.length - 1] as HTMLElement
+    expect(tooltip.textContent).toContain('admin.accounts.upstreamBilling.balance:$128.50')
+
+    await wrapper.setProps({ account: accountWithBalance(5.2) })
+    expect(wrapper.get('[data-testid="upstream-billing-balance"]').text()).toBe('$5.20')
+    expect(wrapper.get('[data-testid="upstream-billing-balance"]').classes()).toContain('text-amber-600')
+
+    await wrapper.setProps({ account: accountWithBalance(-0.25) })
+    expect(wrapper.get('[data-testid="upstream-billing-balance"]').text()).toBe('-$0.25')
+    expect(wrapper.get('[data-testid="upstream-billing-balance"]').classes()).toContain('text-red-600')
+
+    await wrapper.setProps({ account: accountWithBalance(42, '2026-07-13T00:10:00Z') })
+    expect(wrapper.find('[data-testid="upstream-billing-balance"]').exists()).toBe(false)
+    expect(tooltip.textContent).toContain('admin.accounts.upstreamBilling.balance:$42.00')
+
+    await wrapper.setProps({ account: accountWithBalance(undefined) })
+    expect(wrapper.find('[data-testid="upstream-billing-balance"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

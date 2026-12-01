@@ -43,6 +43,7 @@ const (
 	upstreamBillingProbeCycleInterval          = time.Minute
 	upstreamBillingProbeRequestTimeout         = 10 * time.Second
 	upstreamBillingProbeMaxBodyBytes           = 64 * 1024
+	upstreamBillingProbeUsageMaxBodyBytes      = 256 * 1024
 	upstreamBillingProbeMaxPerCycle            = 20
 	upstreamBillingProbeConcurrency            = 4
 	upstreamBillingProbeMaxDelay               = 24 * time.Hour
@@ -175,6 +176,7 @@ type upstreamBillingProbeResponse struct {
 	PeakRateMultiplier      *float64 `json:"peak_rate_multiplier"`
 	AppliedPeakMultiplier   *float64 `json:"applied_peak_multiplier"`
 	EffectiveRateMultiplier *float64 `json:"effective_rate_multiplier"`
+	Balance                 *float64 `json:"balance"`
 	Timezone                *string  `json:"timezone"`
 	ObservedAt              string   `json:"observed_at"`
 }
@@ -629,6 +631,25 @@ type upstreamBillingReply struct {
 var errBillingUnsupported = errors.New("unsupported")
 
 func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account *Account, includeGroup bool, now time.Time) (upstreamBillingReply, error) {
+	var query map[string]string
+	if includeGroup {
+		query = map[string]string{"include": "group"}
+	}
+	return s.fetchUpstreamEndpoint(ctx, account, "/v1/sub2api/billing", query, upstreamBillingProbeMaxBodyBytes, now)
+}
+
+func (s *UpstreamBillingProbeService) fetchUsage(ctx context.Context, account *Account, now time.Time) (upstreamBillingReply, error) {
+	return s.fetchUpstreamEndpoint(ctx, account, "/v1/usage", map[string]string{"days": "1"}, upstreamBillingProbeUsageMaxBodyBytes, now)
+}
+
+func (s *UpstreamBillingProbeService) fetchUpstreamEndpoint(
+	ctx context.Context,
+	account *Account,
+	endpoint string,
+	query map[string]string,
+	maxBodyBytes int,
+	now time.Time,
+) (upstreamBillingReply, error) {
 	var result upstreamBillingReply
 	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
 		return result, errors.New("transport_unavailable")
@@ -669,17 +690,19 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 		}
 		proxyURL = account.Proxy.URL()
 	}
-	probeURL := buildOpenAIEndpointURL(normalizedBaseURL, "/v1/sub2api/billing")
+	probeURL := buildOpenAIEndpointURL(normalizedBaseURL, endpoint)
 	probeCtx, cancel := context.WithTimeout(ctx, upstreamBillingProbeRequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
 	if err != nil {
 		return result, errors.New("request_build_failed")
 	}
-	if includeGroup {
-		query := req.URL.Query()
-		query.Set("include", "group")
-		req.URL.RawQuery = query.Encode()
+	if len(query) > 0 {
+		q := req.URL.Query()
+		for k, v := range query {
+			q.Set(k, v)
+		}
+		req.URL.RawQuery = q.Encode()
 	}
 	// OpenAI 账号保持官方 openai 传输画像；其他平台探测走默认画像。
 	profile := HTTPUpstreamProfileDefault
@@ -705,11 +728,11 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 	defer func() { _ = resp.Body.Close() }()
 	result.status = resp.StatusCode
 	result.retryAfter = retryAfter(resp.Header, now)
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, upstreamBillingProbeMaxBodyBytes+1))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(maxBodyBytes)+1))
 	if readErr != nil {
 		return result, errors.New("response_read_failed")
 	}
-	if len(body) > upstreamBillingProbeMaxBodyBytes {
+	if len(body) > maxBodyBytes {
 		return result, errors.New("response_too_large")
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
@@ -796,6 +819,13 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	data, err := parseUpstreamBillingProbeResponse(reply.body)
 	if err != nil {
 		return s.persistProbeFailure(ctx, account, intervalMinutes, now, reply.status, "invalid_response", reply.retryAfter)
+	}
+	if _, hasBalance := data["balance"]; !hasBalance {
+		if usageReply, usageErr := s.fetchUsage(ctx, account, now); usageErr == nil {
+			if balance, ok := parseUpstreamUsageBalance(usageReply.body); ok {
+				data["balance"] = balance
+			}
+		}
 	}
 	snapshot := &UpstreamBillingProbeSnapshot{
 		Status:        UpstreamBillingProbeStatusOK,
@@ -950,6 +980,9 @@ func parseUpstreamBillingProbeResponse(body []byte) (map[string]any, error) {
 	if response.UserRateMultiplier != nil {
 		data["user_rate_multiplier"] = *response.UserRateMultiplier
 	}
+	if response.Balance != nil && !math.IsNaN(*response.Balance) && !math.IsInf(*response.Balance, 0) {
+		data["balance"] = *response.Balance
+	}
 	if *response.PeakRateEnabled {
 		if response.PeakStart == nil || response.PeakEnd == nil || response.Timezone == nil ||
 			response.PeakRateMultiplier == nil || response.AppliedPeakMultiplier == nil ||
@@ -980,6 +1013,46 @@ func parseUpstreamBillingProbeResponse(body []byte) (map[string]any, error) {
 		return nil, fmt.Errorf("inconsistent effective billing multiplier")
 	}
 	return data, nil
+}
+
+func parseUpstreamUsageBalance(body []byte) (float64, bool) {
+	if !gjson.ValidBytes(body) {
+		return 0, false
+	}
+	parsed := gjson.ParseBytes(body)
+	if !parsed.IsObject() {
+		return 0, false
+	}
+	if parsed.Get("object").Str == "sub2api.key_billing" {
+		return 0, false
+	}
+	if balance := parsed.Get("balance"); balance.Type == gjson.Number && !math.IsNaN(balance.Num) && !math.IsInf(balance.Num, 0) {
+		return balance.Num, true
+	}
+	if remaining := parsed.Get("remaining"); remaining.Type == gjson.Number && !math.IsNaN(remaining.Num) && !math.IsInf(remaining.Num, 0) && remaining.Num >= 0 {
+		return remaining.Num, true
+	}
+	if quotaRemaining := parsed.Get("quota.remaining"); quotaRemaining.Type == gjson.Number && !math.IsNaN(quotaRemaining.Num) && !math.IsInf(quotaRemaining.Num, 0) && quotaRemaining.Num >= 0 {
+		return quotaRemaining.Num, true
+	}
+	if rateLimits := parsed.Get("rate_limits"); rateLimits.IsArray() {
+		var minRemaining float64
+		found := false
+		for _, entry := range rateLimits.Array() {
+			rem := entry.Get("remaining")
+			if rem.Type != gjson.Number || math.IsNaN(rem.Num) || math.IsInf(rem.Num, 0) || rem.Num < 0 {
+				continue
+			}
+			if !found || rem.Num < minRemaining {
+				minRemaining = rem.Num
+				found = true
+			}
+		}
+		if found {
+			return minRemaining, true
+		}
+	}
+	return 0, false
 }
 
 func upstreamBillingRateAt(data map[string]any, now time.Time) (float64, bool) {
