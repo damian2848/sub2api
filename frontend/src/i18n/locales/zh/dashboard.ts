@@ -284,12 +284,34 @@ export default {
     ccSwitchNotInstalled:
       'CC-Switch 未安装或协议处理程序未注册。请先安装 CC-Switch 或手动复制 API 密钥。',
     ccsClientSelect: {
-      title: '选择客户端',
-      description: '请选择您要导入到 CC-Switch 的客户端类型：',
+      title: '选择 CC-Switch 目标应用',
+      description: '请选择要导入到的 CC-Switch 应用，已按当前密钥分组平台标记推荐项：',
+      commonApps: '常用应用',
+      moreApps: '更多 CC-Switch 应用',
+      recommended: '推荐',
       claudeCode: 'Claude Code',
       claudeCodeDesc: '导入为 Claude Code 配置',
       geminiCli: 'Gemini CLI',
-      geminiCliDesc: '导入为 Gemini CLI 配置'
+      geminiCliDesc: '导入为 Gemini CLI 配置',
+      appDesc: {
+        claude: '导入为 Claude Code 配置',
+        'claude-desktop': '导入为 Claude Desktop 配置',
+        codex: '导入为 Codex CLI / 应用配置',
+        gemini: '导入为 Gemini CLI 配置',
+        grokbuild: '导入为 Grok Build 配置',
+        dsh: '导入为 DeepSeek Harness 配置',
+        agy: '导入为 Antigravity 配置',
+        kimi: '导入为 Kimi Code 配置',
+        mcode: '导入为 MiniMax Code 配置',
+        opencode: '导入为 OpenCode 配置',
+        openclaw: '导入为 OpenClaw 配置',
+        hermes: '导入为 Hermes 配置',
+        pi: '导入为 Pi 配置',
+        omp: '导入为 Oh My Pi 配置',
+        copilot: '导入为 Copilot CLI 配置',
+        workbuddy: '导入为 WorkBuddy 配置',
+        zcode: '导入为 ZCode 配置'
+      }
     },
     // 配额和有效期
     quotaLimit: '额度限制',

@@ -687,4 +687,107 @@ describe('user KeysView column settings', () => {
       consoleError.mockRestore()
     })
   })
+
+  describe('CC-Switch import app selector', () => {
+    const createKeyWithPlatform = (platform: ApiKey['group'] extends infer G ? G extends { platform: infer P } ? P : never : never): ApiKey => ({
+      ...createApiKey(),
+      group_id: 10,
+      group: {
+        id: 10,
+        name: `${platform}-group`,
+        platform,
+        rate_multiplier: 1,
+        subscription_type: 'standard',
+      },
+    })
+
+    it('opens the app selector modal for non-Antigravity keys and highlights the recommended app', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+      listKeys.mockResolvedValue({
+        items: [createKeyWithPlatform('gemini')],
+        total: 1,
+        pages: 1,
+      })
+      getPublicSettings.mockResolvedValue({
+        api_base_url: 'https://api.example.com',
+        site_name: 'Sub2API',
+        hide_ccs_import_button: false,
+      })
+
+      const wrapper = await mountView()
+      await getButtonByText(wrapper, 'keys.importToCcSwitch').trigger('click')
+
+      expect(openSpy).not.toHaveBeenCalled()
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+      expect(wrapper.findAll('[data-ccs-app]')).toHaveLength(17)
+      expect(wrapper.get('[data-ccs-app="gemini"]').attributes('data-recommended')).toBe('true')
+      expect(wrapper.findAll('[data-recommended="true"]')).toHaveLength(1)
+
+      openSpy.mockRestore()
+    })
+
+    it('highlights DeepSeek Harness for deepseek keys and exports to any chosen app', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+      const hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+      listKeys.mockResolvedValue({
+        items: [createKeyWithPlatform('deepseek')],
+        total: 1,
+        pages: 1,
+      })
+      getPublicSettings.mockResolvedValue({
+        api_base_url: 'https://api.example.com',
+        site_name: 'Sub2API',
+        hide_ccs_import_button: false,
+      })
+
+      const wrapper = await mountView()
+      await getButtonByText(wrapper, 'keys.importToCcSwitch').trigger('click')
+      expect(wrapper.get('[data-ccs-app="dsh"]').attributes('data-recommended')).toBe('true')
+
+      await wrapper.get('[data-ccs-app="dsh"]').trigger('click')
+
+      expect(openSpy).toHaveBeenCalledTimes(1)
+      const [deeplink, target] = openSpy.mock.calls[0]
+      expect(target).toBe('_self')
+      const params = new URLSearchParams(String(deeplink).split('?')[1] || '')
+      expect(params.get('app')).toBe('dsh')
+      expect(params.get('endpoint')).toBe('https://api.example.com/v1')
+      expect(params.get('model')).toBe('deepseek-v4-pro')
+      expect(params.get('apiKey')).toBe('sk-test-key')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+
+      openSpy.mockRestore()
+      hasFocusSpy.mockRestore()
+    })
+
+    it('allows exporting a Gemini key to another CC-Switch app such as Claude Code', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+      const hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+      listKeys.mockResolvedValue({
+        items: [createKeyWithPlatform('gemini')],
+        total: 1,
+        pages: 1,
+      })
+      getPublicSettings.mockResolvedValue({
+        api_base_url: 'https://api.example.com',
+        site_name: 'Sub2API',
+        hide_ccs_import_button: false,
+      })
+
+      const wrapper = await mountView()
+      await getButtonByText(wrapper, 'keys.importToCcSwitch').trigger('click')
+      await wrapper.get('[data-ccs-app="claude"]').trigger('click')
+
+      expect(openSpy).toHaveBeenCalledTimes(1)
+      const [deeplink] = openSpy.mock.calls[0]
+      const params = new URLSearchParams(String(deeplink).split('?')[1] || '')
+      expect(params.get('app')).toBe('claude')
+      expect(params.get('endpoint')).toBe('https://api.example.com')
+      expect(params.has('model')).toBe(false)
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+
+      openSpy.mockRestore()
+      hasFocusSpy.mockRestore()
+    })
+  })
 })

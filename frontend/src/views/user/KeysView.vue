@@ -1089,44 +1089,67 @@
       @close="closeUseKeyModal"
     />
 
-    <!-- CCS Client Selection Dialog for Antigravity -->
+    <!-- CC-Switch Target App Selection Dialog -->
     <BaseDialog
       :show="showCcsClientSelect"
       :title="t('keys.ccsClientSelect.title')"
-      width="narrow"
+      width="wide"
       @close="closeCcsClientSelect"
     >
-      <div class="space-y-4">
+      <div class="space-y-5">
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ t('keys.ccsClientSelect.description') }}
-	        </p>
-	        <div class="grid grid-cols-2 gap-3">
-	          <button
-	            @click="handleCcsClientSelect('claude')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.claudeCode')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.claudeCodeDesc')
-	            }}</span>
-	          </button>
-	          <button
-	            @click="handleCcsClientSelect('gemini')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="sparkles" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.geminiCli')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.geminiCliDesc')
-	            }}</span>
-	          </button>
-	        </div>
-	      </div>
+        </p>
+        <div v-for="section in ccsAppSections" :key="section.key" class="space-y-2.5">
+          <div class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            {{ section.title }}
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <button
+              v-for="option in section.options"
+              :key="option.id"
+              type="button"
+              :data-ccs-app="option.id"
+              :data-recommended="option.id === recommendedCcsApp ? 'true' : undefined"
+              @click="handleCcsClientSelect(option.id)"
+              :class="[
+                'flex items-center gap-3 rounded-xl border p-3 text-left transition-all',
+                option.id === recommendedCcsApp
+                  ? 'border-primary-500 bg-primary-50/50 ring-1 ring-primary-500/20 hover:bg-primary-50 dark:border-primary-500 dark:bg-primary-900/20 dark:hover:bg-primary-900/30'
+                  : 'border-gray-200 hover:border-primary-500 hover:bg-primary-50/70 dark:border-dark-600 dark:hover:border-primary-500 dark:hover:bg-primary-900/20'
+              ]"
+            >
+              <div
+                :class="[
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
+                  option.id === recommendedCcsApp
+                    ? 'bg-primary-100 text-primary-600 dark:bg-primary-900/40 dark:text-primary-400'
+                    : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+                ]"
+              >
+                <PlatformIcon v-if="option.iconPlatform" :platform="option.iconPlatform" size="md" />
+                <Icon v-else name="terminal" size="md" />
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="truncate text-sm font-medium text-gray-900 dark:text-white">
+                    {{ option.label }}
+                  </span>
+                  <span
+                    v-if="option.id === recommendedCcsApp"
+                    class="shrink-0 rounded-full bg-primary-100 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary-700 dark:bg-primary-900/50 dark:text-primary-300"
+                  >
+                    {{ t('keys.ccsClientSelect.recommended') }}
+                  </span>
+                </div>
+                <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('keys.ccsClientSelect.appDesc.' + option.id) }}
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
       <template #footer>
         <div class="flex justify-end">
           <button @click="closeCcsClientSelect" class="btn btn-secondary">
@@ -1241,9 +1264,11 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
 import {
+  CC_SWITCH_APP_OPTIONS,
   CC_SWITCH_USAGE_SCRIPT,
   buildCcSwitchImportDeeplink,
-  type CcSwitchClientType
+  getDefaultCcSwitchApp,
+  type CcSwitchAppId
 } from '@/utils/ccswitchImport'
 
 // Helper to format date for datetime-local input
@@ -2028,21 +2053,22 @@ const resetRateLimitUsage = async () => {
   }
 }
 
+const commonCcsAppOptions = CC_SWITCH_APP_OPTIONS.filter((item) => item.category === 'common')
+const moreCcsAppOptions = CC_SWITCH_APP_OPTIONS.filter((item) => item.category === 'more')
+const ccsAppSections = computed(() => [
+  { key: 'common', title: t('keys.ccsClientSelect.commonApps'), options: commonCcsAppOptions },
+  { key: 'more', title: t('keys.ccsClientSelect.moreApps'), options: moreCcsAppOptions }
+])
+const recommendedCcsApp = computed<CcSwitchAppId>(() =>
+  getDefaultCcSwitchApp(pendingCcsRow.value?.group?.platform)
+)
+
 const importToCcswitch = (row: ApiKey) => {
-  const platform = row.group?.platform || 'anthropic'
-
-  // For antigravity platform, show client selection dialog
-  if (platform === 'antigravity') {
-    pendingCcsRow.value = row
-    showCcsClientSelect.value = true
-    return
-  }
-
-  // For other platforms, execute directly
-  executeCcsImport(row, platform === 'gemini' ? 'gemini' : 'claude')
+  pendingCcsRow.value = row
+  showCcsClientSelect.value = true
 }
 
-const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
+const executeCcsImport = (row: ApiKey, app: CcSwitchAppId) => {
   const baseUrl = publicSettings.value?.api_base_url || window.location.origin
   const platform = row.group?.platform || 'anthropic'
 
@@ -2051,7 +2077,7 @@ const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
   const deeplink = buildCcSwitchImportDeeplink({
     baseUrl,
     platform,
-    clientType,
+    app,
     providerName,
     apiKey: row.key,
     usageScript
@@ -2072,9 +2098,9 @@ const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
   }
 }
 
-const handleCcsClientSelect = (clientType: CcSwitchClientType) => {
+const handleCcsClientSelect = (app: CcSwitchAppId) => {
   if (pendingCcsRow.value) {
-    executeCcsImport(pendingCcsRow.value, clientType)
+    executeCcsImport(pendingCcsRow.value, app)
   }
   showCcsClientSelect.value = false
   pendingCcsRow.value = null
