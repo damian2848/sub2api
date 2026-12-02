@@ -110,7 +110,7 @@ FROM ${ALPINE_IMAGE}
 # Labels
 LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
 LABEL description="Sub2API - AI API Gateway Platform"
-LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
+LABEL org.opencontainers.image.source="https://github.com/damian2848/sub2api"
 
 # Install runtime dependencies
 RUN apk add --no-cache \
@@ -138,16 +138,20 @@ RUN addgroup -g 1000 sub2api && \
 # Set working directory
 WORKDIR /app
 
-# Copy binary/resources with ownership to avoid extra full-layer chown copy
-COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2api /app/sub2api
-COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
+# Copy binary/resources as root-owned so the non-root runtime user cannot
+# overwrite the binary in place inside a container.
+COPY --from=backend-builder --chown=root:root /app/sub2api /app/sub2api
+COPY --from=backend-builder --chown=root:root /app/backend/resources /app/resources
+RUN chmod 0755 /app/sub2api
 
-# Create data directory
+# Create data directory (only /app/data is writable by sub2api)
 RUN mkdir -p /app/data && chown sub2api:sub2api /app/data
 
 # Copy entrypoint script (fixes volume permissions then drops to sub2api)
-COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
-RUN chmod +x /app/docker-entrypoint.sh
+COPY --chown=root:root deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN chmod 0755 /app/docker-entrypoint.sh
+
+ENV SUB2API_IN_DOCKER=true
 
 # Expose port (can be overridden by SERVER_PORT env var)
 EXPOSE 8080

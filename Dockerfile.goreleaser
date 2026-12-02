@@ -14,7 +14,7 @@ FROM ${ALPINE_IMAGE}
 
 LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
 LABEL description="Sub2API - AI API Gateway Platform"
-LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
+LABEL org.opencontainers.image.source="https://github.com/damian2848/sub2api"
 
 # Install runtime dependencies
 RUN apk add --no-cache \
@@ -42,16 +42,21 @@ RUN addgroup -g 1000 sub2api && \
 
 WORKDIR /app
 
-# Copy the pre-built binary and runtime fallback resources from GoReleaser
-COPY sub2api /app/sub2api
-COPY --chown=sub2api:sub2api backend/resources /app/resources
+# Copy the pre-built binary and runtime fallback resources from GoReleaser.
+# Keep /app, /app/sub2api, and /app/resources root-owned so the non-root runtime
+# user cannot overwrite the binary in place inside a container.
+COPY --chown=root:root sub2api /app/sub2api
+COPY --chown=root:root backend/resources /app/resources
+RUN chmod 0755 /app/sub2api
 
-# Create data directory
-RUN mkdir -p /app/data && chown -R sub2api:sub2api /app
+# Create data directory (only /app/data is writable by sub2api)
+RUN mkdir -p /app/data && chown -R sub2api:sub2api /app/data
 
 # Copy entrypoint script (fixes volume permissions then drops to sub2api)
-COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
-RUN chmod +x /app/docker-entrypoint.sh
+COPY --chown=root:root deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN chmod 0755 /app/docker-entrypoint.sh
+
+ENV SUB2API_IN_DOCKER=true
 
 EXPOSE 8080
 

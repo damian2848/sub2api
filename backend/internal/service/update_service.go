@@ -25,12 +25,15 @@ import (
 var (
 	ErrNoUpdateAvailable         = infraerrors.Conflict("ALREADY_UP_TO_DATE", "no update available; current version is latest")
 	ErrRollbackVersionNotAllowed = infraerrors.BadRequest("ROLLBACK_VERSION_NOT_ALLOWED", "version is not in the allowed rollback list")
+	ErrInPlaceUpdateDisabled     = infraerrors.Forbidden("IN_PLACE_UPDATE_DISABLED", "in-place update and rollback are disabled in container or non-release deployments; update the Docker image instead")
+
+	inContainerCheck = defaultIsRunningInContainer
 )
 
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	githubRepo     = "damian2848/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -65,6 +68,7 @@ type UpdateService struct {
 	githubClient   GitHubReleaseClient
 	currentVersion string
 	buildType      string // "source" for manual builds, "release" for CI builds
+	inContainer    bool
 }
 
 // NewUpdateService creates a new UpdateService
@@ -74,7 +78,32 @@ func NewUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, versi
 		githubClient:   githubClient,
 		currentVersion: version,
 		buildType:      buildType,
+		inContainer:    inContainerCheck(),
 	}
+}
+
+func defaultIsRunningInContainer() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SUB2API_IN_DOCKER")), "true") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("SUB2API_DISABLE_IN_PLACE_UPDATE")), "true") {
+		return true
+	}
+	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(marker); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *UpdateService) effectiveBuildType() string {
+	if s.inContainer {
+		return "docker"
+	}
+	return s.buildType
+}
+
+func (s *UpdateService) isInPlaceUpdateDisabled() bool {
+	return s.inContainer || s.buildType != "release"
 }
 
 // UpdateInfo contains update information
@@ -151,7 +180,7 @@ func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInf
 			LatestVersion:  s.currentVersion,
 			HasUpdate:      false,
 			Warning:        err.Error(),
-			BuildType:      s.buildType,
+			BuildType:      s.effectiveBuildType(),
 		}, nil
 	}
 
@@ -163,6 +192,10 @@ func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInf
 // PerformUpdate downloads and applies the update
 // Uses atomic file replacement pattern for safe in-place updates
 func (s *UpdateService) PerformUpdate(ctx context.Context) error {
+	if s.isInPlaceUpdateDisabled() {
+		return ErrInPlaceUpdateDisabled
+	}
+
 	info, err := s.CheckUpdate(ctx, true)
 	if err != nil {
 		return err
@@ -281,6 +314,10 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 
 // Rollback restores the previous version
 func (s *UpdateService) Rollback() error {
+	if s.isInPlaceUpdateDisabled() {
+		return ErrInPlaceUpdateDisabled
+	}
+
 	exePath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("failed to get executable path: %w", err)
@@ -327,6 +364,10 @@ func (s *UpdateService) ListRollbackVersions(ctx context.Context) ([]RollbackVer
 // The target must be one of the versions returned by ListRollbackVersions;
 // anything else (including the current version) is rejected.
 func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) error {
+	if s.isInPlaceUpdateDisabled() {
+		return ErrInPlaceUpdateDisabled
+	}
+
 	target := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if target == "" {
 		return ErrRollbackVersionNotAllowed
@@ -428,7 +469,7 @@ func (s *UpdateService) fetchLatestRelease(ctx context.Context) (*UpdateInfo, er
 			Assets:      assets,
 		},
 		Cached:    false,
-		BuildType: s.buildType,
+		BuildType: s.effectiveBuildType(),
 	}, nil
 }
 
@@ -600,12 +641,17 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}
 
 	var cached struct {
+		Repo        string       `json:"repo"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}
 	if err := json.Unmarshal([]byte(data), &cached); err != nil {
 		return nil, err
+	}
+
+	if cached.Repo != githubRepo {
+		return nil, fmt.Errorf("cache repo mismatch")
 	}
 
 	if time.Now().Unix()-cached.Timestamp > updateCacheTTL {
@@ -618,16 +664,18 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 		HasUpdate:      compareVersions(s.currentVersion, cached.Latest) < 0,
 		ReleaseInfo:    cached.ReleaseInfo,
 		Cached:         true,
-		BuildType:      s.buildType,
+		BuildType:      s.effectiveBuildType(),
 	}, nil
 }
 
 func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	cacheData := struct {
+		Repo        string       `json:"repo"`
 		Latest      string       `json:"latest"`
 		ReleaseInfo *ReleaseInfo `json:"release_info"`
 		Timestamp   int64        `json:"timestamp"`
 	}{
+		Repo:        githubRepo,
 		Latest:      info.LatestVersion,
 		ReleaseInfo: info.ReleaseInfo,
 		Timestamp:   time.Now().Unix(),
@@ -637,7 +685,7 @@ func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	_ = s.cache.SetUpdateInfo(ctx, string(data), time.Duration(updateCacheTTL)*time.Second)
 }
 
-// compareVersions compares two semantic versions
+// compareVersions compares two semantic versions, including -erkai.<N> fork revisions.
 func compareVersions(current, latest string) int {
 	currentParts := parseVersion(current)
 	latestParts := parseVersion(latest)
@@ -650,7 +698,41 @@ func compareVersions(current, latest string) int {
 			return 1
 		}
 	}
+
+	currentErkai, currentHasErkai := parseErkaiRevision(current)
+	latestErkai, latestHasErkai := parseErkaiRevision(latest)
+	if currentHasErkai || latestHasErkai {
+		if !currentHasErkai {
+			return -1
+		}
+		if !latestHasErkai {
+			return 1
+		}
+		if currentErkai < latestErkai {
+			return -1
+		}
+		if currentErkai > latestErkai {
+			return 1
+		}
+	}
 	return 0
+}
+
+func parseErkaiRevision(v string) (int, bool) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	idx := strings.IndexByte(v, '-')
+	if idx == -1 {
+		return 0, false
+	}
+	suffix := v[idx+1:]
+	if !strings.HasPrefix(suffix, "erkai.") {
+		return 0, false
+	}
+	rev, err := strconv.Atoi(strings.TrimPrefix(suffix, "erkai."))
+	if err != nil || rev < 0 {
+		return 0, false
+	}
+	return rev, true
 }
 
 func parseVersion(v string) [3]int {

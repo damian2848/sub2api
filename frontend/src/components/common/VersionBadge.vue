@@ -286,7 +286,7 @@
                     />
                   </svg>
                   <p class="text-xs text-blue-600 dark:text-blue-400">
-                    {{ t('version.sourceModeHint') }}
+                    {{ isDockerBuild ? t('version.dockerModeHint') : t('version.sourceModeHint') }}
                   </p>
                 </div>
               </div>
@@ -414,7 +414,11 @@
                           />
                         </svg>
                         <p class="min-w-0 flex-1 text-xs leading-4 text-blue-600 dark:text-blue-400">
-                          {{ t('version.rollbackSourceHint') }}
+                          {{
+                            isDockerBuild
+                              ? t('version.rollbackDockerHint')
+                              : t('version.rollbackSourceHint')
+                          }}
                         </p>
                       </div>
 
@@ -651,9 +655,9 @@ import {
 import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
 
-const GITHUB_REPO = 'Wei-Shaw/sub2api'
-// Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
-const DOCKER_IMAGE = 'weishaw/sub2api'
+const GITHUB_REPO = 'damian2848/sub2api'
+// GHCR image published by CI (tags carry no "v" prefix, e.g. ghcr.io/damian2848/sub2api:0.2.27-erkai.1)
+const DOCKER_IMAGE = 'ghcr.io/damian2848/sub2api'
 
 const { t } = useI18n()
 
@@ -728,8 +732,9 @@ const activeManualCommand = computed(() =>
   manualTab.value === 'docker' ? dockerRollbackCommand.value : scriptRollbackCommand.value
 )
 
-// Only show update check for release builds (binary/docker deployment)
+// Only show online in-place update/rollback for non-container release builds
 const isReleaseBuild = computed(() => buildType.value === 'release')
+const isDockerBuild = computed(() => buildType.value === 'docker')
 
 function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value

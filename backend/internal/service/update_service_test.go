@@ -31,13 +31,16 @@ type updateServiceGitHubClientStub struct {
 	release        *GitHubRelease
 	recentReleases []*GitHubRelease
 	recentErr      error
+	lastRepo       string
 }
 
-func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchLatestRelease(_ context.Context, repo string) (*GitHubRelease, error) {
+	s.lastRepo = repo
 	return s.release, nil
 }
 
-func (s *updateServiceGitHubClientStub) FetchRecentReleases(context.Context, string, int) ([]*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchRecentReleases(_ context.Context, repo string, _ int) ([]*GitHubRelease, error) {
+	s.lastRepo = repo
 	return s.recentReleases, s.recentErr
 }
 
@@ -49,7 +52,17 @@ func (s *updateServiceGitHubClientStub) FetchChecksumFile(context.Context, strin
 	panic("FetchChecksumFile should not be called when no update is available")
 }
 
+func setTestInContainer(t *testing.T, inContainer bool) {
+	t.Helper()
+	prev := inContainerCheck
+	inContainerCheck = func() bool { return inContainer }
+	t.Cleanup(func() {
+		inContainerCheck = prev
+	})
+}
+
 func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
+	setTestInContainer(t, false)
 	svc := NewUpdateService(
 		&updateServiceCacheStub{},
 		&updateServiceGitHubClientStub{
@@ -69,7 +82,9 @@ func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoUpdateAvailable)
 }
 
-func newRollbackTestService(current string, releases []*GitHubRelease) *UpdateService {
+func newRollbackTestService(t *testing.T, current string, releases []*GitHubRelease) *UpdateService {
+	t.Helper()
+	setTestInContainer(t, false)
 	return NewUpdateService(
 		&updateServiceCacheStub{},
 		&updateServiceGitHubClientStub{recentReleases: releases},
@@ -90,7 +105,7 @@ func TestUpdateServiceListRollbackVersionsFiltersAndCaps(t *testing.T) {
 		{TagName: "v0.1.143", PublishedAt: "2026-07-04T00:00:00Z"},
 		{TagName: "v0.1.142", PublishedAt: "2026-07-03T00:00:00Z"}, // beyond cap of 3: excluded
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -107,7 +122,7 @@ func TestUpdateServiceListRollbackVersionsSortsUnorderedInput(t *testing.T) {
 		{TagName: "v0.1.146"},
 		{TagName: "v0.1.145"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -123,7 +138,7 @@ func TestUpdateServiceListRollbackVersionsEmptyWhenNoneOlder(t *testing.T) {
 		{TagName: "v0.1.147"},
 		{TagName: "v0.1.148"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	versions, err := svc.ListRollbackVersions(context.Background())
 
@@ -155,7 +170,7 @@ func TestUpdateServiceRollbackToVersionRejectsDisallowedTargets(t *testing.T) {
 		{TagName: "v0.1.143"},
 		{TagName: "v0.1.142"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	for _, target := range []string{
 		"",         // empty
@@ -177,11 +192,85 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 		{TagName: "v0.1.147"},
 		{TagName: "v0.1.146"},
 	}
-	svc := newRollbackTestService("0.1.147", releases)
+	svc := newRollbackTestService(t, "0.1.147", releases)
 
 	err := svc.RollbackToVersion(context.Background(), "v0.1.146")
 
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrRollbackVersionNotAllowed)
 	require.Contains(t, err.Error(), "no compatible release found")
+}
+
+func TestUpdateServiceDisabledInContainer(t *testing.T) {
+	setTestInContainer(t, true)
+	stub := &updateServiceGitHubClientStub{
+		release: &GitHubRelease{
+			TagName: "v0.2.27-erkai.2",
+			Name:    "v0.2.27-erkai.2",
+		},
+		recentReleases: []*GitHubRelease{
+			{TagName: "v0.2.26-erkai.4"},
+		},
+	}
+	svc := NewUpdateService(&updateServiceCacheStub{}, stub, "0.2.27-erkai.1", "release")
+
+	info, err := svc.CheckUpdate(context.Background(), true)
+	require.NoError(t, err)
+	require.Equal(t, "damian2848/sub2api", stub.lastRepo)
+	require.Equal(t, "docker", info.BuildType)
+	require.True(t, info.HasUpdate)
+
+	require.ErrorIs(t, svc.PerformUpdate(context.Background()), ErrInPlaceUpdateDisabled)
+	require.ErrorIs(t, svc.Rollback(), ErrInPlaceUpdateDisabled)
+	require.ErrorIs(t, svc.RollbackToVersion(context.Background(), "0.2.26-erkai.4"), ErrInPlaceUpdateDisabled)
+}
+
+func TestUpdateServiceDisabledForSourceBuild(t *testing.T) {
+	setTestInContainer(t, false)
+	svc := NewUpdateService(
+		&updateServiceCacheStub{},
+		&updateServiceGitHubClientStub{
+			release: &GitHubRelease{TagName: "v0.2.27-erkai.2"},
+		},
+		"0.2.27-erkai.1",
+		"source",
+	)
+
+	require.ErrorIs(t, svc.PerformUpdate(context.Background()), ErrInPlaceUpdateDisabled)
+	require.ErrorIs(t, svc.Rollback(), ErrInPlaceUpdateDisabled)
+	require.ErrorIs(t, svc.RollbackToVersion(context.Background(), "0.2.26-erkai.4"), ErrInPlaceUpdateDisabled)
+}
+
+func TestUpdateServiceCacheInvalidatesStaleUpstreamRepo(t *testing.T) {
+	setTestInContainer(t, true)
+	cache := &updateServiceCacheStub{
+		data: `{"latest":"0.2.27","timestamp":9999999999}`,
+	}
+	stub := &updateServiceGitHubClientStub{
+		release: &GitHubRelease{
+			TagName: "v0.2.27-erkai.1",
+			Name:    "v0.2.27-erkai.1",
+			HTMLURL: "https://github.com/damian2848/sub2api/releases/tag/v0.2.27-erkai.1",
+		},
+	}
+	svc := NewUpdateService(cache, stub, "0.2.27-erkai.1", "release")
+
+	info, err := svc.CheckUpdate(context.Background(), false)
+	require.NoError(t, err)
+	require.False(t, info.Cached)
+	require.Equal(t, "damian2848/sub2api", stub.lastRepo)
+	require.Equal(t, "0.2.27-erkai.1", info.LatestVersion)
+	require.False(t, info.HasUpdate)
+	require.Equal(t, "docker", info.BuildType)
+}
+
+func TestCompareVersionsErkaiSuffix(t *testing.T) {
+	require.Equal(t, 1, compareVersions("0.2.27-erkai.1", "0.2.27"))
+	require.Equal(t, -1, compareVersions("0.2.27", "0.2.27-erkai.1"))
+	require.Equal(t, 0, compareVersions("0.2.27-erkai.1", "0.2.27-erkai.1"))
+	require.Equal(t, -1, compareVersions("0.2.27-erkai.1", "0.2.27-erkai.2"))
+	require.Equal(t, -1, compareVersions("0.2.27-erkai.2", "0.2.27-erkai.10"))
+	require.Equal(t, 1, compareVersions("0.2.27-erkai.2", "0.2.27-erkai.1"))
+	require.Equal(t, -1, compareVersions("0.2.26-erkai.4", "0.2.27-erkai.1"))
+	require.Equal(t, -1, compareVersions("0.2.26-erkai.4", "0.2.27"))
 }
