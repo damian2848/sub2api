@@ -293,6 +293,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
 			}
+			if account.IsPoolMode() {
+				fs.MarkPoolModeAccount(account.ID)
+			}
 			fs.FailedAccountIDs[account.ID] = struct{}{}
 			continue
 		}
@@ -313,7 +316,11 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				}
 				return
 			}
-			result, err = h.geminiCompatService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody)
+			forwardCtx := c.Request.Context()
+			if sessionHash != "" {
+				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionHash)
+			}
+			result, err = h.geminiCompatService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody)
 		} else if shouldUseAntigravityCompat(account) {
 			if h.antigravityGatewayService == nil {
 				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "Antigravity compatibility service is not configured")
@@ -377,6 +384,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				if c.Writer.Size() != writerSizeBeforeForward {
 					h.handleCCFailoverExhausted(c, failoverErr, true)
 					return
+				}
+				if account != nil && account.IsPoolMode() {
+					fs.MarkPoolModeAccount(account.ID)
 				}
 				action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, account.GetPoolModeRetryCount(), failoverErr)
 				switch action {

@@ -15,7 +15,7 @@ func TestGeminiCarbonPricingAliases(t *testing.T) {
 	base := &LiteLLMModelPricing{InputCostPerToken: 4e-6, OutputCostPerToken: 20e-6, CacheReadInputTokenCost: 0.2e-6}
 	svc := &PricingService{pricingData: map[string]*LiteLLMModelPricing{"gemini-4-carbon": base}}
 	for _, model := range []string{
-		"gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low", "gemini-4-carbon-tiered",
+		"gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-carbon-xhigh", "gemini-4-carbon-medium", "gemini-4-carbon-low", "gemini-4-carbon-minimal", "gemini-4-carbon-tiered",
 		"models/gemini-4-carbon", "projects/p/locations/global/publishers/google/models/gemini-4-carbon-high",
 	} {
 		t.Run(model, func(t *testing.T) {
@@ -32,7 +32,7 @@ func TestGeminiCarbonPricingAliases(t *testing.T) {
 func TestGeminiCarbonFallbackBilling(t *testing.T) {
 	svc := NewBillingService(&config.Config{}, nil)
 	tokens := UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000}
-	for _, model := range []string{"gemini-4-carbon", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "models/gemini-4-carbon", "projects/p/locations/global/publishers/google/models/gemini-4-carbon"} {
+	for _, model := range []string{"gemini-4-carbon", "gemini-4-carbon-minimal", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-xhigh", "gemini-4-carbon-cyber-permissive", "models/gemini-4-carbon", "projects/p/locations/global/publishers/google/models/gemini-4-carbon"} {
 		t.Run(model, func(t *testing.T) {
 			cost, err := svc.CalculateCost(model, tokens, 1)
 			require.NoError(t, err)

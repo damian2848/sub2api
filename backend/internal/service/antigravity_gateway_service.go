@@ -329,8 +329,26 @@ func (s *AntigravityGatewayService) getMappedModel(account *Account, requestedMo
 // 404 "Requested entity was not found." 拒绝，因此所有转发入口都必须经过这一步。
 // thinkingLevel 为空时按 high 兜底；调用方可按自身协议传入推导出的档位。
 func (s *AntigravityGatewayService) getMappedModelForThinkingLevel(account *Account, requestedModel string, thinkingLevel string) string {
-	if mapped, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, thinkingLevel); ok {
+	return s.getMappedModelForReasoningEffort(account, requestedModel, thinkingLevel, thinkingLevel)
+}
+
+// getMappedModelForReasoningEffort 结合显式请求的推理强度和默认思考档位解析 Antigravity 上游模型：
+//  1. 裸 Gemini 模型未配置显式别名（或仅自映射）时，优先按 preferred 解析上游思考变体；
+//  2. 若请求显式指定了推理强度且裸模型映射到默认档位变体（如 gemini-4-neon -> gemini-4-neon-medium），
+//     优先路由到与请求推理强度匹配的档位变体；
+//  3. 其余情况沿用常规 Antigravity 模型映射。
+func (s *AntigravityGatewayService) getMappedModelForReasoningEffort(account *Account, requestedModel, explicitEffort, defaultThinkingLevel string) string {
+	preferred := strings.TrimSpace(explicitEffort)
+	if preferred == "" {
+		preferred = strings.TrimSpace(defaultThinkingLevel)
+	}
+	if mapped, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, preferred); ok {
 		return mapped
+	}
+	if strings.TrimSpace(explicitEffort) != "" && account != nil {
+		if mapped, matched := account.ResolveMappedModelForReasoningEffort(requestedModel, explicitEffort); matched && strings.TrimSpace(mapped) != "" {
+			return mapped
+		}
 	}
 	return mapAntigravityModel(account, requestedModel)
 }

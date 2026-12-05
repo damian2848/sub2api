@@ -715,6 +715,44 @@ func (s *HTTPUpstreamSuite) TestOpenAIHeaderTimeoutChangeRebuildsClient() {
 	require.Equal(s.T(), 1800*time.Second, transport.ResponseHeaderTimeout)
 }
 
+func (s *HTTPUpstreamSuite) TestGeminiProfileDisablesGenericHeaderTimeoutByDefault() {
+	s.cfg.Gateway = config.GatewayConfig{
+		ResponseHeaderTimeout: 300,
+	}
+	svc := s.newService()
+
+	defaultEntry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileDefault, false, false)
+	require.NoError(s.T(), err)
+	defaultTransport, ok := defaultEntry.client.Transport.(*http.Transport)
+	require.True(s.T(), ok)
+	require.Equal(s.T(), 300*time.Second, defaultTransport.ResponseHeaderTimeout)
+
+	geminiEntry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileGemini, false, false)
+	require.NoError(s.T(), err)
+	require.NotSame(s.T(), defaultEntry, geminiEntry, "Gemini profile should use isolated pool entry")
+	geminiTransport, ok := geminiEntry.client.Transport.(*http.Transport)
+	require.True(s.T(), ok)
+	require.Equal(s.T(), time.Duration(0), geminiTransport.ResponseHeaderTimeout, "Gemini profile must default responseHeaderTimeout to 0")
+	require.Equal(s.T(), upstreamProtocolModeGemini, geminiEntry.protocolMode)
+}
+
+func (s *HTTPUpstreamSuite) TestGeminiProfileCustomHeaderTimeoutAndRebuild() {
+	s.cfg.Gateway = config.GatewayConfig{
+		ResponseHeaderTimeout: 300,
+	}
+	svc := s.newService()
+	entry1, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileGemini, false, false)
+	require.NoError(s.T(), err)
+
+	s.cfg.Gateway.GeminiResponseHeaderTimeout = 900
+	entry2, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileGemini, false, false)
+	require.NoError(s.T(), err)
+	require.NotSame(s.T(), entry1, entry2, "Gemini header timeout changes must rebuild cached client")
+	transport, ok := entry2.client.Transport.(*http.Transport)
+	require.True(s.T(), ok)
+	require.Equal(s.T(), 900*time.Second, transport.ResponseHeaderTimeout)
+}
+
 func (s *HTTPUpstreamSuite) TestOpenAIHTTP2TimeoutDoesNotActivateProxyFallback() {
 	s.cfg.Gateway = config.GatewayConfig{
 		OpenAIHTTP2: config.GatewayOpenAIHTTP2Config{

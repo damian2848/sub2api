@@ -67,7 +67,14 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 		return nil, fmt.Errorf("marshal chat completions compat request: %w", err)
 	}
 
-	return s.forwardClaudeBodyAsChatCompletions(ctx, c, account, claudeBody, ccReq.ResponseFormat, originalModel, clientStream, includeUsage, startTime)
+	if account != nil && account.Type == AccountTypeAPIKey && account.IsPoolMode() && geminiCompatSessionHashFromContext(ctx) == "" {
+		if seed := resolveGeminiPoolFallbackSessionHash(ctx, c, "chat_completions", originalModel, body, nil); seed != "" {
+			ctx = WithGeminiCompatSessionHash(ctx, seed)
+		}
+	}
+
+	requestedEffort := chatCompletionsRequestedReasoningEffortForModelMapping(body)
+	return s.forwardClaudeBodyAsChatCompletions(ctx, c, account, claudeBody, ccReq.ResponseFormat, originalModel, requestedEffort, clientStream, includeUsage, startTime)
 }
 
 func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
@@ -77,6 +84,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 	claudeBody []byte,
 	responseFormat json.RawMessage,
 	originalModel string,
+	requestedEffort string,
 	clientStream bool,
 	includeUsage bool,
 	startTime time.Time,
@@ -92,9 +100,13 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 	}
 
+	if requestedEffort == "" {
+		requestedEffort = anthropicRequestedReasoningEffortForModelMapping(claudeBody)
+	}
+
 	mappedModel := req.Model
 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(req.Model)
+		mappedModel = account.GetMappedModelForReasoningEffort(req.Model, requestedEffort)
 	}
 
 	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(claudeBody, mappedModel)
@@ -118,12 +130,19 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 		useUpstreamStream = true
 	}
 
-	buildReq, requestIDHeader := s.buildGeminiChatCompletionsUpstreamRequestFunc(
+	var poolSessionFallback string
+	if account != nil && account.Type == AccountTypeAPIKey && account.IsPoolMode() {
+		poolSessionFallback = resolveGeminiPoolFallbackSessionHash(ctx, c, "messages", originalModel, claudeBody, nil)
+	}
+
+	buildReq, requestIDHeader := s.buildGeminiChatCompletionsUpstreamRequestFuncWithSession(
+		c,
 		account,
 		mappedModel,
 		geminiReq,
 		clientStream,
 		useUpstreamStream,
+		poolSessionFallback,
 	)
 
 	var resp *http.Response
@@ -143,7 +162,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 		}
 		requestIDHeader = idHeader
 
-		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
+		resp, err = s.doUpstreamWithProfile(upstreamReq, proxyURL, account.ID, account.Concurrency, HTTPUpstreamProfileGemini)
 		if err != nil {
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err)
 		}
@@ -242,6 +261,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 			return nil, &UpstreamFailoverError{
 				StatusCode:             resp.StatusCode,
 				ResponseBody:           evBody,
+				ResponseHeaders:        resp.Header.Clone(),
 				RetryableOnSameAccount: account.IsPoolMode() && account.IsPoolModeRetryableStatus(resp.StatusCode),
 			}
 		}
@@ -329,6 +349,18 @@ func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestF
 	clientStream bool,
 	useUpstreamStream bool,
 ) (func(context.Context) (*http.Request, string, error), string) {
+	return s.buildGeminiChatCompletionsUpstreamRequestFuncWithSession(nil, account, mappedModel, geminiReq, clientStream, useUpstreamStream, "")
+}
+
+func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestFuncWithSession(
+	c *gin.Context,
+	account *Account,
+	mappedModel string,
+	geminiReq []byte,
+	clientStream bool,
+	useUpstreamStream bool,
+	fallbackSessionHash string,
+) (func(context.Context) (*http.Request, string, error), string) {
 	switch account.Type {
 	case AccountTypeAPIKey:
 		return func(ctx context.Context) (*http.Request, string, error) {
@@ -359,6 +391,7 @@ func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestF
 			}
 			upstreamReq.Header.Set("Content-Type", "application/json")
 			upstreamReq.Header.Set("x-goog-api-key", apiKey)
+			applyGeminiPoolSessionIDHeader(c, account, upstreamReq.Header, fallbackSessionHash)
 			return upstreamReq, "x-request-id", nil
 		}, "x-request-id"
 

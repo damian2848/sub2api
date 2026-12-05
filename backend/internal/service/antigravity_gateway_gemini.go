@@ -86,9 +86,14 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		return nil, s.writeGoogleError(c, http.StatusNotFound, "Unsupported action: "+action)
 	}
 
-	// 裸模型名（gemini-3.8-flash）按 thinkingConfig 解析到 -low/-medium/-high 变体；
-	// 裸名有显式映射时保持原行为。
-	mappedModel := s.getMappedModelForThinkingLevel(account, originalModel, geminiThinkingLevelFromBody(body))
+	// 裸模型名（gemini-3.8-flash / gemini-4-neon）按请求推理强度解析到对应档位变体；
+	// 未指定推理强度且裸名有显式默认档位映射时保持默认映射。
+	mappedModel := s.getMappedModelForReasoningEffort(
+		account,
+		originalModel,
+		geminiRequestedReasoningEffortForModelMapping(body),
+		geminiThinkingLevelFromBody(body),
+	)
 	if mappedModel != "" && mappedModel != originalModel {
 		logger.LegacyPrintf("service.antigravity_gateway", "%s mapped Gemini model %s to %s", prefix, originalModel, mappedModel)
 	}

@@ -21,8 +21,6 @@ import (
 // 选中的后缀在映射表里不存在时按 high → medium → low → tiered 的顺序降级到存在的变体。
 // 显式映射（裸名本身在 model_mapping 里）始终优先，行为与现在完全一致。
 
-var geminiThinkingVariantSuffixes = []string{"-low", "-medium", "-high", "-tiered"}
-
 const (
 	geminiThinkingBudgetLowMax    = 1024
 	geminiThinkingBudgetMediumMax = 8192
@@ -39,50 +37,30 @@ type geminiThinkingConfigProbe struct {
 
 // hasGeminiThinkingVariantSuffix 判断模型名是否已经带了思考深度后缀。
 func hasGeminiThinkingVariantSuffix(model string) bool {
-	for _, suffix := range geminiThinkingVariantSuffixes {
-		if strings.HasSuffix(model, suffix) {
-			return true
-		}
-	}
-	return false
+	return hasModelReasoningTierSuffix(model)
 }
 
-// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位（low/medium/high）。
+// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位。
 // 解析失败或未携带 thinkingConfig 时返回 "high"。
 func geminiThinkingLevelFromBody(body []byte) string {
 	if len(body) == 0 {
 		return "high"
 	}
-	var probe geminiThinkingConfigProbe
-	if err := json.Unmarshal(body, &probe); err != nil || probe.GenerationConfig.ThinkingConfig == nil {
-		return "high"
+	if explicit := geminiRequestedReasoningEffortForModelMapping(body); explicit != "" {
+		if explicit == "minimal" || explicit == "none" {
+			var probe geminiThinkingConfigProbe
+			if err := json.Unmarshal(body, &probe); err == nil &&
+				probe.GenerationConfig.ThinkingConfig != nil &&
+				strings.TrimSpace(probe.GenerationConfig.ThinkingConfig.ThinkingLevel) == "" &&
+				probe.GenerationConfig.ThinkingConfig.ThinkingBudget != nil {
+				if budget, err := probe.GenerationConfig.ThinkingConfig.ThinkingBudget.Float64(); err == nil && budget == 0 {
+					return "low"
+				}
+			}
+		}
+		return explicit
 	}
-	tc := probe.GenerationConfig.ThinkingConfig
-	switch strings.ToLower(strings.TrimSpace(tc.ThinkingLevel)) {
-	case "low":
-		return "low"
-	case "medium":
-		return "medium"
-	case "high":
-		return "high"
-	}
-	if tc.ThinkingBudget == nil {
-		return "high"
-	}
-	budget, err := tc.ThinkingBudget.Float64()
-	if err != nil {
-		return "high"
-	}
-	switch {
-	case budget < 0:
-		return "high" // -1 = 动态思考
-	case budget <= geminiThinkingBudgetLowMax:
-		return "low" // 含 0（关闭思考）：上游没有"无思考"变体，取最浅档，budget 本身仍原样透传
-	case budget <= geminiThinkingBudgetMediumMax:
-		return "medium"
-	default:
-		return "high"
-	}
+	return "high"
 }
 
 // geminiThinkingLevelFromClaudeBody 结合兼容层转换后的 output_config.effort 与 thinking 配置推导档位。
@@ -160,12 +138,11 @@ func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel strin
 	if preferred == "" {
 		preferred = "high"
 	}
-	order := []string{preferred}
-	for _, level := range []string{"high", "medium", "low", "tiered"} {
-		if level != preferred {
-			order = append(order, level)
-		}
+	order := reasoningEffortVariantFallbackOrder(normalizeReasoningEffortForModelVariant(preferred), true)
+	if len(order) == 0 {
+		order = []string{preferred, "high", "medium", "low"}
 	}
+	order = append(order, "tiered")
 	for _, level := range order {
 		candidate := model + "-" + level
 		var (

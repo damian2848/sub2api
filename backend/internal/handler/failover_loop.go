@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -80,6 +81,9 @@ func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, retryCo
 	if failoverErr == nil || !failoverErr.RetryableOnSameAccount {
 		return false
 	}
+	if failoverErr.ResponseHeaders != nil && strings.EqualFold(strings.TrimSpace(failoverErr.ResponseHeaders.Get("X-Should-Retry")), "false") {
+		return false
+	}
 	if !sameAccountRetryDeadlineAllows(failoverErr) {
 		return false
 	}
@@ -139,6 +143,12 @@ type FailoverState struct {
 	profitVetoedAccountIDs map[int64]struct{}
 	// profitVetoCount 本次请求累计的利润否决次数，用于 maxProfitVetoAttempts 上限。
 	profitVetoCount int
+
+	// poolModeAccountIDs 记录在本次请求中已失败过的池模式（pool_mode=true）账号。
+	// 池模式上游网关（如 geminiweb2api / antigravity-manager）内部已排队并轮询完子账号池后
+	// 才会返回 503；若在 HandleSelectionExhausted 中清空重入会导致四倍等待风暴。
+	// 因此全池模式候选耗尽时立即终止，混合分组清空排除集后也必须把池模式账号放回排除集。
+	poolModeAccountIDs map[int64]struct{}
 }
 
 // NewFailoverState 创建 failover 状态
@@ -149,7 +159,20 @@ func NewFailoverState(maxSwitches int, hasBoundSession bool) *FailoverState {
 		SameAccountRetryCount:  make(map[int64]int),
 		hasBoundSession:        hasBoundSession,
 		profitVetoedAccountIDs: make(map[int64]struct{}),
+		poolModeAccountIDs:     make(map[int64]struct{}),
 	}
+}
+
+// MarkPoolModeAccount 登记本次请求中触发 failover 的池模式账号，
+// 防止 HandleSelectionExhausted 的单账号 503 退避分支将其清空重入。
+func (s *FailoverState) MarkPoolModeAccount(accountID int64) {
+	if s == nil {
+		return
+	}
+	if s.poolModeAccountIDs == nil {
+		s.poolModeAccountIDs = make(map[int64]struct{})
+	}
+	s.poolModeAccountIDs[accountID] = struct{}{}
 }
 
 // RecordProfitVeto 记录一次分组利润门终检否决：把账号加入排除列表（同时登记到
@@ -177,7 +200,7 @@ func (s *FailoverState) ProfitVetoCount() int { return s.profitVetoCount }
 // allExclusionsAreProfitVetoed 判断排除列表是否已全部由利润门否决贡献。
 // 此时清空 FailedAccountIDs 会被原样恢复，退避重试不会带来任何新候选。
 func (s *FailoverState) allExclusionsAreProfitVetoed() bool {
-	if len(s.profitVetoedAccountIDs) == 0 || len(s.FailedAccountIDs) == 0 {
+	if s == nil || len(s.profitVetoedAccountIDs) == 0 || len(s.FailedAccountIDs) == 0 {
 		return false
 	}
 	for id := range s.FailedAccountIDs {
@@ -186,6 +209,25 @@ func (s *FailoverState) allExclusionsAreProfitVetoed() bool {
 		}
 	}
 	return true
+}
+
+// allRetryableExclusionsArePoolMode 判断排除集合中除利润门否决外的账号是否全部属于池模式账号
+//（即没有任何非池模式账号可供单账号 503 退避重试）。
+func (s *FailoverState) allRetryableExclusionsArePoolMode() bool {
+	if s == nil || len(s.poolModeAccountIDs) == 0 || len(s.FailedAccountIDs) == 0 {
+		return false
+	}
+	sawPoolMode := false
+	for id := range s.FailedAccountIDs {
+		if _, vetoed := s.profitVetoedAccountIDs[id]; vetoed {
+			continue
+		}
+		if _, pool := s.poolModeAccountIDs[id]; !pool {
+			return false
+		}
+		sawPoolMode = true
+	}
+	return sawPoolMode
 }
 
 // HandleFailoverError 处理 UpstreamFailoverError，返回下一步动作。
@@ -276,8 +318,11 @@ func (s *FailoverState) HandleFailoverError(
 func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAction {
 	// 客户端已断开时选号失败是 context canceled 的必然结果，
 	// 不代表账号耗尽，直接按取消终止。
-	if ctx.Err() != nil {
+	if ctx != nil && ctx.Err() != nil {
 		return FailoverCanceled
+	}
+	if s == nil {
+		return FailoverExhausted
 	}
 
 	if s.LastFailoverErr != nil &&
@@ -291,6 +336,18 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 			logger.FromContext(ctx).Warn("gateway.failover_selection_exhausted_by_profit_veto",
 				zap.Int("profit_veto_count", s.profitVetoCount),
 				zap.Int("excluded_accounts", len(s.FailedAccountIDs)),
+			)
+			return FailoverExhausted
+		}
+
+		// 排除集合中所有可重试候选均为池模式账号时，上游网关内部已完成子账号轮询与退避，
+		// 直接判定耗尽返回，禁止 2s 休眠清空重入风暴。
+		if s.allRetryableExclusionsArePoolMode() {
+			logger.FromContext(ctx).Warn("gateway.failover_selection_exhausted_pool_mode",
+				zap.Int("pool_mode_accounts", len(s.poolModeAccountIDs)),
+				zap.Int("excluded_accounts", len(s.FailedAccountIDs)),
+				zap.Int("switch_count", s.SwitchCount),
+				zap.Int("max_switches", s.MaxSwitches),
 			)
 			return FailoverExhausted
 		}
@@ -311,6 +368,10 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 		// 利润门否决的账号不参与退避重试的解除：判定依据（冻结的下游倍率）在
 		// 同一请求内不变，放它们回池只会被再次否决。
 		for id := range s.profitVetoedAccountIDs {
+			s.FailedAccountIDs[id] = struct{}{}
+		}
+		// 混合分组下，池模式账号同样保持排除，仅放回非池模式账号做单账号 503 退避重试。
+		for id := range s.poolModeAccountIDs {
 			s.FailedAccountIDs[id] = struct{}{}
 		}
 		return FailoverContinue

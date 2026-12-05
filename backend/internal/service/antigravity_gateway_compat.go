@@ -256,10 +256,15 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request body")
 	}
 
-	mappedModel := s.getMappedModelForThinkingLevel(
+	explicitEffort := firstNonEmpty(
+		responsesRequestedReasoningEffortForModelMapping(request.originalBody),
+		anthropicRequestedReasoningEffortForModelMapping(request.claudeBody),
+	)
+	mappedModel := s.getMappedModelForReasoningEffort(
 		account,
 		request.originalModel,
-		geminiThinkingLevelFromClaudeBody(request.claudeBody, claudeRequest.Thinking),
+		explicitEffort,
+		firstNonEmpty(explicitEffort, geminiThinkingLevelFromClaudeBody(request.claudeBody, claudeRequest.Thinking)),
 	)
 	if mappedModel == "" {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)

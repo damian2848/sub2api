@@ -132,7 +132,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				validationModel = resolved
 			}
 		} else if account.Type == AccountTypeAPIKey {
-			validationModel = account.GetMappedModel(validationModel)
+			validationModel = account.GetMappedModelForReasoningEffort(validationModel, anthropicRequestedReasoningEffortForModelMapping(parsed.Body.Bytes()))
 		}
 	}
 	if account != nil && account.Platform == PlatformAnthropic {
@@ -162,7 +162,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		passthroughBody := parsed.Body.Bytes()
 		passthroughModel := parsed.Model
 		if passthroughModel != "" {
-			if mappedModel := account.GetMappedModel(passthroughModel); mappedModel != passthroughModel {
+			if mappedModel := account.GetMappedModelForReasoningEffort(passthroughModel, anthropicRequestedReasoningEffortForModelMapping(passthroughBody)); mappedModel != passthroughModel {
 				passthroughBody = s.replaceModelInBody(passthroughBody, mappedModel)
 				logger.LegacyPrintf("service.gateway", "Passthrough model mapping: %s -> %s (account: %s)", parsed.Model, mappedModel, account.Name)
 				passthroughModel = mappedModel
@@ -318,14 +318,15 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// - OAuth/SetupToken 账号：使用 Anthropic 标准映射（短ID → 长ID）
 	mappedModel := reqModel
 	mappingSource := ""
+	requestedEffort := anthropicRequestedReasoningEffortForModelMapping(body)
 	if account.Type == AccountTypeAPIKey {
-		mappedModel = account.GetMappedModel(reqModel)
+		mappedModel = account.GetMappedModelForReasoningEffort(reqModel, requestedEffort)
 		if mappedModel != reqModel {
 			mappingSource = "account"
 		}
 	}
 	if mappingSource == "" && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
-		if candidate, matched := account.ResolveMappedModel(reqModel); matched {
+		if candidate, matched := account.ResolveMappedModelForReasoningEffort(reqModel, requestedEffort); matched {
 			mappedModel = candidate
 			mappingSource = "account"
 		} else {

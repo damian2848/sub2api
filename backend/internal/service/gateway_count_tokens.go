@@ -37,7 +37,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 				validationModel = resolved
 			}
 		} else if account.Type == AccountTypeAPIKey {
-			validationModel = account.GetMappedModel(validationModel)
+			validationModel = account.GetMappedModelForReasoningEffort(validationModel, anthropicRequestedReasoningEffortForModelMapping(parsed.Body.Bytes()))
 		}
 	}
 	if account != nil && account.Platform == PlatformAnthropic {
@@ -51,7 +51,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		passthroughBody := parsed.Body.Bytes()
 		passthroughModel := parsed.Model
 		if reqModel := parsed.Model; reqModel != "" {
-			if mappedModel := account.GetMappedModel(reqModel); mappedModel != reqModel {
+			if mappedModel := account.GetMappedModelForReasoningEffort(reqModel, anthropicRequestedReasoningEffortForModelMapping(passthroughBody)); mappedModel != reqModel {
 				passthroughBody = s.replaceModelInBody(passthroughBody, mappedModel)
 				passthroughModel = mappedModel
 				logger.LegacyPrintf("service.gateway", "CountTokens passthrough model mapping: %s -> %s (account: %s)", reqModel, mappedModel, account.Name)
@@ -119,7 +119,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		mappedModel := reqModel
 		mappingSource := ""
 		if account.Type == AccountTypeAPIKey {
-			mappedModel = account.GetMappedModel(reqModel)
+			mappedModel = account.GetMappedModelForReasoningEffort(reqModel, anthropicRequestedReasoningEffortForModelMapping(body))
 			if mappedModel != reqModel {
 				mappingSource = "account"
 			}

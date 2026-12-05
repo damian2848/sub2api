@@ -20,6 +20,13 @@ func TestWithHTTPUpstreamProfile_OpenAI(t *testing.T) {
 	}
 }
 
+func TestWithHTTPUpstreamProfile_Gemini(t *testing.T) {
+	ctx := WithHTTPUpstreamProfile(context.TODO(), HTTPUpstreamProfileGemini)
+	if profile := HTTPUpstreamProfileFromContext(ctx); profile != HTTPUpstreamProfileGemini {
+		t.Fatalf("expected profile %q, got %q", HTTPUpstreamProfileGemini, profile)
+	}
+}
+
 func TestWithHTTPUpstreamProfile_LongStream(t *testing.T) {
 	ctx := WithHTTPUpstreamProfile(context.TODO(), HTTPUpstreamProfileLongStream)
 	if profile := HTTPUpstreamProfileFromContext(ctx); profile != HTTPUpstreamProfileLongStream {

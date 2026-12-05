@@ -549,7 +549,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	originalModel := req.Model
 	mappedModel := req.Model
 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(req.Model)
+		mappedModel = account.GetMappedModelForReasoningEffort(req.Model, anthropicRequestedReasoningEffortForModelMapping(body))
 	}
 
 	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(body, mappedModel)
@@ -579,6 +579,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 
 	switch account.Type {
 	case AccountTypeAPIKey:
+		var poolSessionFallback string
+		if account.IsPoolMode() {
+			poolSessionFallback = resolveGeminiPoolFallbackSessionHash(ctx, c, "messages", originalModel, originalClaudeBody, nil)
+		}
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
 			apiKey := account.GetCredential("api_key")
 			if strings.TrimSpace(apiKey) == "" {
@@ -607,6 +611,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			}
 			upstreamReq.Header.Set("Content-Type", "application/json")
 			upstreamReq.Header.Set("x-goog-api-key", apiKey)
+			applyGeminiPoolSessionIDHeader(c, account, upstreamReq.Header, poolSessionFallback)
 			return upstreamReq, "x-request-id", nil
 		}
 		requestIDHeader = "x-request-id"
@@ -738,7 +743,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		}
 		requestIDHeader = idHeader
 
-		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
+		resp, err = s.doUpstreamWithProfile(upstreamReq, proxyURL, account.ID, account.Concurrency, HTTPUpstreamProfileGemini)
 		if err != nil {
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err)
 		}
@@ -897,6 +902,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 					upstreamReqID = resp.Header.Get("x-goog-request-id")
 				}
 				if failoverErr := s.skippedErrorPolicyFailoverError(c, account, resp.StatusCode, respBody, upstreamReqID); failoverErr != nil {
+					failoverErr.ResponseHeaders = resp.Header.Clone()
 					return nil, failoverErr
 				}
 				if account.IsCustomErrorCodesEnabled() {
@@ -1126,7 +1132,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 
 	mappedModel := originalModel
 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(originalModel)
+		mappedModel = account.GetMappedModelForReasoningEffort(originalModel, geminiRequestedReasoningEffortForModelMapping(body))
 	}
 	if action != "countTokens" && geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
@@ -1153,6 +1159,10 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 
 	switch account.Type {
 	case AccountTypeAPIKey:
+		var poolSessionFallback string
+		if account.IsPoolMode() {
+			poolSessionFallback = resolveGeminiPoolFallbackSessionHash(ctx, c, "gemini_native", originalModel, body, nil)
+		}
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
 			apiKey := account.GetCredential("api_key")
 			if strings.TrimSpace(apiKey) == "" {
@@ -1176,6 +1186,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			}
 			upstreamReq.Header.Set("Content-Type", "application/json")
 			upstreamReq.Header.Set("x-goog-api-key", apiKey)
+			applyGeminiPoolSessionIDHeader(c, account, upstreamReq.Header, poolSessionFallback)
 			return upstreamReq, "x-request-id", nil
 		}
 		requestIDHeader = "x-request-id"
@@ -1295,7 +1306,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		}
 		requestIDHeader = idHeader
 
-		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
+		resp, err = s.doUpstreamWithProfile(upstreamReq, proxyURL, account.ID, account.Concurrency, HTTPUpstreamProfileGemini)
 		if err != nil {
 			transportErr := s.handleUpstreamTransportError(ctx, c, account, err)
 			// countTokens 不因上游链路故障而失败：本地估算兜底，不换号。
@@ -1450,6 +1461,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			switch policy {
 			case ErrorPolicySkipped:
 				if failoverErr := s.skippedErrorPolicyFailoverError(c, account, resp.StatusCode, respBody, requestID); failoverErr != nil {
+					failoverErr.ResponseHeaders = resp.Header.Clone()
 					return nil, failoverErr
 				}
 				if account.IsCustomErrorCodesEnabled() {
@@ -2585,7 +2597,8 @@ func collectGeminiSSEObserved(cfg *config.Config, body io.Reader, isOAuth bool, 
 		if len(line) > 0 {
 			trimmed := strings.TrimRight(line, "\r\n")
 			if !strings.HasPrefix(trimmed, "data:") {
-				if stats.dataEvents == 0 {
+				commentCandidate := strings.TrimLeft(trimmed, " \t")
+				if stats.dataEvents == 0 && commentCandidate != "" && !strings.HasPrefix(commentCandidate, ":") {
 					stats.fallback.AddLine(trimmed)
 				}
 			} else {
@@ -2970,7 +2983,8 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 					flusher.Flush()
 				}
 			} else {
-				if !sawDataEvent {
+				commentCandidate := strings.TrimLeft(trimmed, " \t")
+				if !sawDataEvent && commentCandidate != "" && !strings.HasPrefix(commentCandidate, ":") {
 					fallback.AddLine(trimmed)
 				}
 				_, _ = io.WriteString(c.Writer, line)
