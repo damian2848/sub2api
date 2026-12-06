@@ -1316,6 +1316,13 @@ export default {
       priorityHint: 'Lower value accounts are used first',
       billingRateMultiplier: 'Billing Rate Multiplier',
       billingRateMultiplierHint: '0 = free, affects account billing only',
+      groupModelLimits: {
+        title: 'Models per group',
+        hint: 'When this account belongs to several groups, you can limit which of its models a group may use. Limits can only narrow the models the account already supports. No limit by default.',
+        allModels: 'All models',
+        selectedModels: 'Only selected',
+        emptyHint: 'No models selected yet; this group stays unrestricted after saving.'
+      },
       expiresAt: 'Expires At',
       expiresAtHint: 'Leave empty for no expiration',
       expiresAtTimezoneHint: 'Input is interpreted in your browser time zone ({timezone}).',

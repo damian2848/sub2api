@@ -69,7 +69,7 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 		// (openai_account_scheduler.isAccountRequestCompatible): empty
 		// model_mapping accepts everything; otherwise the explicit / wildcard
 		// mapping must match.
-		if accounts[i].IsModelSupported(requestedModel) {
+		if accounts[i].IsModelSupportedInGroup(groupID, requestedModel) {
 			diag.HasModelSupport = true
 			if remaining := accountCooldownRemaining(ctx, &accounts[i], requestedModel); remaining > 0 {
 				if earliestRecovery == 0 || remaining < earliestRecovery {
