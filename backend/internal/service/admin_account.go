@@ -181,7 +181,12 @@ func duplicateAccountGroups(source *Account) ([]AccountGroup, []int64) {
 		groups := make([]AccountGroup, 0, len(source.AccountGroups))
 		groupIDs := make([]int64, 0, len(source.AccountGroups))
 		for _, sourceGroup := range source.AccountGroups {
-			groups = append(groups, AccountGroup{GroupID: sourceGroup.GroupID, Priority: sourceGroup.Priority})
+			groups = append(groups, AccountGroup{
+				GroupID:             sourceGroup.GroupID,
+				Priority:            sourceGroup.Priority,
+				AllowedModels:       NormalizeGroupAllowedModels(sourceGroup.AllowedModels),
+				DisableCacheBilling: sourceGroup.DisableCacheBilling,
+			})
 			groupIDs = append(groupIDs, sourceGroup.GroupID)
 		}
 		return groups, groupIDs
@@ -596,6 +601,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err := ValidateGroupAllowedModels(input.GroupAllowedModels); err != nil {
 		return nil, err
 	}
+	if err := ValidateGroupDisableCacheBilling(input.GroupDisableCacheBilling); err != nil {
+		return nil, err
+	}
 	account, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -966,6 +974,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	// 分组内的模型限制写在绑定之后，只作用于最终绑定的分组。
 	if input.GroupAllowedModels != nil {
 		if err := s.accountRepo.SetGroupAllowedModels(ctx, account.ID, input.GroupAllowedModels); err != nil {
+			return nil, err
+		}
+	}
+
+	// 分组内的禁用缓存计费开关同样写在绑定之后，只作用于最终绑定的分组。
+	if input.GroupDisableCacheBilling != nil {
+		if err := s.accountRepo.SetGroupDisableCacheBilling(ctx, account.ID, input.GroupDisableCacheBilling); err != nil {
 			return nil, err
 		}
 	}

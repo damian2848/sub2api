@@ -453,7 +453,10 @@ type UpdateAccountInput struct {
 	GroupIDs              *[]int64
 	// GroupAllowedModels 按分组 ID 覆盖账号在各分组内可用的模型；nil 表示不改，
 	// 非 nil 时未列出的分组恢复为不限制。
-	GroupAllowedModels    map[int64][]string
+	GroupAllowedModels map[int64][]string
+	// GroupDisableCacheBilling 按分组 ID 覆盖账号在各分组内是否禁用缓存计费；nil 表示不改，
+	// 非 nil 时未列出的分组恢复为 false（正常计价）。
+	GroupDisableCacheBilling map[int64]bool
 	ExpiresAt             *int64
 	AutoPauseOnExpired    *bool
 	ProbeEnabled          *bool

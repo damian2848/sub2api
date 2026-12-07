@@ -25,6 +25,11 @@ func Priority(v int) predicate.AccountGroup {
 	return predicate.AccountGroup(sql.FieldEQ(FieldPriority, v))
 }
 
+// DisableCacheBilling applies equality check predicate on the "disable_cache_billing" field. It's identical to DisableCacheBillingEQ.
+func DisableCacheBilling(v bool) predicate.AccountGroup {
+	return predicate.AccountGroup(sql.FieldEQ(FieldDisableCacheBilling, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.AccountGroup {
 	return predicate.AccountGroup(sql.FieldEQ(FieldCreatedAt, v))
@@ -118,6 +123,16 @@ func AllowedModelsIsNil() predicate.AccountGroup {
 // AllowedModelsNotNil applies the NotNil predicate on the "allowed_models" field.
 func AllowedModelsNotNil() predicate.AccountGroup {
 	return predicate.AccountGroup(sql.FieldNotNull(FieldAllowedModels))
+}
+
+// DisableCacheBillingEQ applies the EQ predicate on the "disable_cache_billing" field.
+func DisableCacheBillingEQ(v bool) predicate.AccountGroup {
+	return predicate.AccountGroup(sql.FieldEQ(FieldDisableCacheBilling, v))
+}
+
+// DisableCacheBillingNEQ applies the NEQ predicate on the "disable_cache_billing" field.
+func DisableCacheBillingNEQ(v bool) predicate.AccountGroup {
+	return predicate.AccountGroup(sql.FieldNEQ(FieldDisableCacheBilling, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

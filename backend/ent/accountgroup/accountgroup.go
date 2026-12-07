@@ -20,6 +20,8 @@ const (
 	FieldPriority = "priority"
 	// FieldAllowedModels holds the string denoting the allowed_models field in the database.
 	FieldAllowedModels = "allowed_models"
+	// FieldDisableCacheBilling holds the string denoting the disable_cache_billing field in the database.
+	FieldDisableCacheBilling = "disable_cache_billing"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// EdgeAccount holds the string denoting the account edge name in mutations.
@@ -54,6 +56,7 @@ var Columns = []string{
 	FieldGroupID,
 	FieldPriority,
 	FieldAllowedModels,
+	FieldDisableCacheBilling,
 	FieldCreatedAt,
 }
 
@@ -70,6 +73,8 @@ func ValidColumn(column string) bool {
 var (
 	// DefaultPriority holds the default value on creation for the "priority" field.
 	DefaultPriority int
+	// DefaultDisableCacheBilling holds the default value on creation for the "disable_cache_billing" field.
+	DefaultDisableCacheBilling bool
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 )
@@ -90,6 +95,11 @@ func ByGroupID(opts ...sql.OrderTermOption) OrderOption {
 // ByPriority orders the results by the priority field.
 func ByPriority(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPriority, opts...).ToFunc()
+}
+
+// ByDisableCacheBilling orders the results by the disable_cache_billing field.
+func ByDisableCacheBilling(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDisableCacheBilling, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

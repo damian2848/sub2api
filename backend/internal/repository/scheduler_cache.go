@@ -1587,13 +1587,14 @@ func filterSchedulerAccountGroups(accountGroups []service.AccountGroup) []servic
 		if ag.GroupID <= 0 {
 			continue
 		}
-		// 候选过滤读的是本投影：裁掉 AllowedModels，分组内的模型限制在选号阶段就会失效。
+		// 候选过滤和计费/响应改写读的是本投影：必须保留 AllowedModels 和 DisableCacheBilling。
 		filtered = append(filtered, service.AccountGroup{
-			AccountID:     ag.AccountID,
-			GroupID:       ag.GroupID,
-			Priority:      ag.Priority,
-			AllowedModels: ag.AllowedModels,
-			CreatedAt:     ag.CreatedAt,
+			AccountID:           ag.AccountID,
+			GroupID:             ag.GroupID,
+			Priority:            ag.Priority,
+			AllowedModels:       ag.AllowedModels,
+			DisableCacheBilling: ag.DisableCacheBilling,
+			CreatedAt:           ag.CreatedAt,
 		})
 	}
 	if len(filtered) == 0 {

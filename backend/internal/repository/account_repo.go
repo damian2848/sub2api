@@ -252,6 +252,9 @@ func (r *accountRepository) CreateWithAccountGroups(ctx context.Context, account
 			if len(groups[i].AllowedModels) > 0 {
 				builder.SetAllowedModels(groups[i].AllowedModels)
 			}
+			if groups[i].DisableCacheBilling {
+				builder.SetDisableCacheBilling(true)
+			}
 			builders = append(builders, builder)
 		}
 		if _, err := txClient.AccountGroup.CreateBulk(builders...).Save(ctx); err != nil {
@@ -2043,8 +2046,8 @@ func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, gro
 		return err
 	}
 
-	// 绑定关系是整体删除重建的；仍保留的分组要沿用原有的模型限制，否则每次改分组都会把它清掉。
-	existingAllowedModels, err := loadAccountGroupAllowedModels(ctx, txClient, accountID)
+	// 绑定关系是整体删除重建的；仍保留的分组要沿用原有的分组级配置，否则每次改分组都会清掉。
+	existingGroupSettings, err := loadAccountGroupPreservedSettings(ctx, txClient, accountID)
 	if err != nil {
 		return err
 	}
@@ -2066,8 +2069,13 @@ func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, gro
 			SetAccountID(accountID).
 			SetGroupID(groupID).
 			SetPriority(i + 1)
-		if models := existingAllowedModels[groupID]; len(models) > 0 {
-			builder.SetAllowedModels(models)
+		if preserved, ok := existingGroupSettings[groupID]; ok {
+			if len(preserved.allowedModels) > 0 {
+				builder.SetAllowedModels(preserved.allowedModels)
+			}
+			if preserved.disableCacheBilling {
+				builder.SetDisableCacheBilling(true)
+			}
 		}
 		builders = append(builders, builder)
 	}
@@ -2150,18 +2158,86 @@ func (r *accountRepository) SetGroupAllowedModels(ctx context.Context, accountID
 	return nil
 }
 
-// loadAccountGroupAllowedModels 读取账号各分组绑定上已设置的模型限制，只返回有限制的分组。
-func loadAccountGroupAllowedModels(ctx context.Context, client *dbent.Client, accountID int64) (map[int64][]string, error) {
+// SetGroupDisableCacheBilling 覆盖账号在各个已绑定分组内的禁用缓存计费开关：
+// disabled 里没有或为 false 的分组恢复为 false（正常计价），账号未绑定的分组被忽略。
+// 有变化时通知调度器刷新该账号的缓存。
+func (r *accountRepository) SetGroupDisableCacheBilling(ctx context.Context, accountID int64, disabled map[int64]bool) error {
+	if scoped := r.accountTransactionScope(ctx); scoped != r {
+		return scoped.SetGroupDisableCacheBilling(ctx, accountID, disabled)
+	}
+	tx, err := r.client.Tx(ctx)
+	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
+		return err
+	}
+
+	var txClient *dbent.Client
+	if err == nil {
+		defer func() { _ = tx.Rollback() }()
+		txClient = tx.Client()
+	} else {
+		// 已处于外部事务中（ErrTxStarted），复用当前 client
+		txClient = r.client
+	}
+
+	entries, err := txClient.AccountGroup.Query().
+		Where(dbaccountgroup.AccountIDEQ(accountID)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+
+	changedGroupIDs := make([]int64, 0, len(entries))
+	for _, entry := range entries {
+		groupID := entry.GroupID
+		next := disabled[groupID]
+		if next == entry.DisableCacheBilling {
+			continue
+		}
+		if _, err := txClient.AccountGroup.Update().
+			Where(dbaccountgroup.AccountIDEQ(accountID), dbaccountgroup.GroupIDEQ(groupID)).
+			SetDisableCacheBilling(next).
+			Save(ctx); err != nil {
+			return err
+		}
+		changedGroupIDs = append(changedGroupIDs, groupID)
+	}
+
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if len(changedGroupIDs) == 0 {
+		return nil
+	}
+	payload := buildSchedulerGroupPayload(changedGroupIDs)
+	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
+		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue group disable cache billing failed: account=%d err=%v", accountID, err)
+	}
+	return nil
+}
+
+type accountGroupPreservedSettings struct {
+	allowedModels       []string
+	disableCacheBilling bool
+}
+
+// loadAccountGroupPreservedSettings 读取账号各分组绑定上已设置的分组级配置，供 BindGroups 重建时保留。
+func loadAccountGroupPreservedSettings(ctx context.Context, client *dbent.Client, accountID int64) (map[int64]accountGroupPreservedSettings, error) {
 	entries, err := client.AccountGroup.Query().
 		Where(dbaccountgroup.AccountIDEQ(accountID)).
 		All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[int64][]string, len(entries))
+	out := make(map[int64]accountGroupPreservedSettings, len(entries))
 	for _, entry := range entries {
-		if models := service.NormalizeGroupAllowedModels(entry.AllowedModels); len(models) > 0 {
-			out[entry.GroupID] = models
+		models := service.NormalizeGroupAllowedModels(entry.AllowedModels)
+		if len(models) > 0 || entry.DisableCacheBilling {
+			out[entry.GroupID] = accountGroupPreservedSettings{
+				allowedModels:       models,
+				disableCacheBilling: entry.DisableCacheBilling,
+			}
 		}
 	}
 	return out, nil
@@ -3752,12 +3828,13 @@ func (r *accountRepository) loadAccountGroups(ctx context.Context, accountIDs []
 		for _, ag := range entries {
 			groupSvc := groupMap[ag.GroupID]
 			agSvc := service.AccountGroup{
-				AccountID:     ag.AccountID,
-				GroupID:       ag.GroupID,
-				Priority:      ag.Priority,
-				AllowedModels: service.NormalizeGroupAllowedModels(ag.AllowedModels),
-				CreatedAt:     ag.CreatedAt,
-				Group:         groupSvc,
+				AccountID:           ag.AccountID,
+				GroupID:             ag.GroupID,
+				Priority:            ag.Priority,
+				AllowedModels:       service.NormalizeGroupAllowedModels(ag.AllowedModels),
+				DisableCacheBilling: ag.DisableCacheBilling,
+				CreatedAt:           ag.CreatedAt,
+				Group:               groupSvc,
 			}
 			accountGroupsByAccount[ag.AccountID] = append(accountGroupsByAccount[ag.AccountID], agSvc)
 			groupIDsByAccount[ag.AccountID] = append(groupIDsByAccount[ag.AccountID], ag.GroupID)

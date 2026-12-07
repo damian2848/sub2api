@@ -46,30 +46,61 @@
           {{ t('admin.accounts.groupModelLimits.emptyHint') }}
         </p>
       </div>
+      <div
+        class="mt-3 flex items-center justify-between gap-3 border-t border-gray-100 pt-2.5 dark:border-dark-600"
+        :data-testid="`group-disable-cache-billing-${group.id}`"
+      >
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-gray-700 dark:text-gray-200">
+            {{ t('admin.accounts.groupModelLimits.disableCacheBilling') }}
+          </div>
+          <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.groupModelLimits.disableCacheBillingHint') }}
+          </p>
+        </div>
+        <Toggle
+          :model-value="isCacheBillingDisabled(group.id)"
+          data-testid="group-disable-cache-billing-toggle"
+          @update:model-value="setCacheBillingDisabled(group.id, $event)"
+        />
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import Toggle from '@/components/common/Toggle.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
-import type { GroupAllowedModels } from '@/components/account/groupAllowedModels'
+import type {
+  GroupAllowedModels,
+  GroupDisableCacheBilling
+} from '@/components/account/groupAllowedModels'
 
-const props = defineProps<{
-  modelValue: GroupAllowedModels
-  groups: { id: number; name: string }[]
-  platform?: string
-  accountId?: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    modelValue: GroupAllowedModels
+    disableCacheBilling?: GroupDisableCacheBilling
+    groups: { id: number; name: string }[]
+    platform?: string
+    accountId?: number
+  }>(),
+  {
+    disableCacheBilling: () => ({})
+  }
+)
 
 const emit = defineEmits<{
   'update:modelValue': [value: GroupAllowedModels]
+  'update:disableCacheBilling': [value: GroupDisableCacheBilling]
 }>()
 
 const { t } = useI18n()
 
 // 分组在 modelValue 里有条目就处于「仅限部分」；还没挑模型的空清单保存时会被丢弃，等同于不限制。
 const isLimited = (groupId: number) => groupId in props.modelValue
+
+const isCacheBillingDisabled = (groupId: number) => Boolean(props.disableCacheBilling[groupId])
 
 const setLimited = (groupId: number, limited: boolean) => {
   if (limited === isLimited(groupId)) return
@@ -84,6 +115,17 @@ const setLimited = (groupId: number, limited: boolean) => {
 
 const setModels = (groupId: number, models: string[]) => {
   emit('update:modelValue', { ...props.modelValue, [groupId]: models })
+}
+
+const setCacheBillingDisabled = (groupId: number, disabled: boolean) => {
+  if (disabled === isCacheBillingDisabled(groupId)) return
+  if (disabled) {
+    emit('update:disableCacheBilling', { ...props.disableCacheBilling, [groupId]: true })
+    return
+  }
+  const rest = { ...props.disableCacheBilling }
+  delete rest[groupId]
+  emit('update:disableCacheBilling', rest)
 }
 
 const modeButtonClass = (active: boolean) => [

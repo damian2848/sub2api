@@ -1977,6 +1977,10 @@ func (s *stubAccountRepo) SetGroupAllowedModels(ctx context.Context, accountID i
 	return errors.New("not implemented")
 }
 
+func (s *stubAccountRepo) SetGroupDisableCacheBilling(ctx context.Context, accountID int64, disabled map[int64]bool) error {
+	return errors.New("not implemented")
+}
+
 func (s *stubAccountRepo) ListShadowsByParent(ctx context.Context, parentID int64) ([]*service.Account, error) {
 	return nil, errors.New("not implemented")
 }

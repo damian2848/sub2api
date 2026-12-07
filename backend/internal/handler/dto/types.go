@@ -436,8 +436,10 @@ type AccountGroup struct {
 	GroupID   int64 `json:"group_id"`
 	Priority  int   `json:"priority"`
 	// AllowedModels 为空表示账号在该分组内不限制模型
-	AllowedModels []string  `json:"allowed_models,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	AllowedModels []string `json:"allowed_models,omitempty"`
+	// DisableCacheBilling 为 true 表示账号在该分组内禁用缓存计费（所有 token 按输入输出计价与显示）
+	DisableCacheBilling bool      `json:"disable_cache_billing,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
 
 	Account *Account `json:"account,omitempty"`
 	Group   *Group   `json:"group,omitempty"`

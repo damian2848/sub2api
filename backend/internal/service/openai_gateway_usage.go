@@ -198,6 +198,11 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	logServiceTierBillingDowngrade("service.openai_gateway", account, result.RequestID, ApplyOpenAIServiceTierBillingResolution(billingAccount, result))
 
+	// 账号在该分组禁用缓存计费时，清零全部缓存读写明细，使所有输入 token 按普通输入计价与记账。
+	if account.IsCacheBillingDisabledInGroup(effectiveGroupIDFromAPIKey(apiKey)) {
+		applyDisableCacheBillingToOpenAIUsage(&result.Usage)
+	}
+
 	// OpenAI input_tokens 是总输入，包含缓存读取和缓存写入明细。
 	// 将三类 token 拆成互斥桶，避免缓存写入同时按普通输入和 cache_write 重复计费。
 	tokens := result.Usage.billingUsageTokens()

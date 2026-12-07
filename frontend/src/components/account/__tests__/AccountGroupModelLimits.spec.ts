@@ -21,9 +21,12 @@ const groups = [
   { id: 5, name: 'Group B' }
 ]
 
-function mountLimits(modelValue: Record<number, string[]>) {
+function mountLimits(
+  modelValue: Record<number, string[]>,
+  disableCacheBilling: Record<number, boolean> = {}
+) {
   return mount(AccountGroupModelLimits, {
-    props: { modelValue, groups, platform: 'openai', accountId: 1 },
+    props: { modelValue, disableCacheBilling, groups, platform: 'openai', accountId: 1 },
     global: { stubs: { ModelWhitelistSelector: ModelWhitelistSelectorStub } }
   })
 }
@@ -64,5 +67,24 @@ describe('AccountGroupModelLimits', () => {
     const wrapper = mountLimits({ 5: ['gpt-5.5'] })
     wrapper.getComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['gpt-5.5', 'gpt-5.4'])
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([{ 5: ['gpt-5.5', 'gpt-5.4'] }])
+  })
+
+  it('toggles disable cache billing independently per group', async () => {
+    const wrapper = mountLimits({}, { 5: true })
+    const group3Toggle = wrapper
+      .get('[data-testid="group-disable-cache-billing-3"]')
+      .get('[data-testid="group-disable-cache-billing-toggle"]')
+    const group5Toggle = wrapper
+      .get('[data-testid="group-disable-cache-billing-5"]')
+      .get('[data-testid="group-disable-cache-billing-toggle"]')
+
+    expect(group3Toggle.attributes('aria-checked')).toBe('false')
+    expect(group5Toggle.attributes('aria-checked')).toBe('true')
+
+    await group3Toggle.trigger('click')
+    expect(wrapper.emitted('update:disableCacheBilling')?.at(-1)).toEqual([{ 3: true, 5: true }])
+
+    await group5Toggle.trigger('click')
+    expect(wrapper.emitted('update:disableCacheBilling')?.at(-1)).toEqual([{}])
   })
 })

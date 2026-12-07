@@ -97,6 +97,20 @@ func (_u *AccountGroupUpdate) ClearAllowedModels() *AccountGroupUpdate {
 	return _u
 }
 
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (_u *AccountGroupUpdate) SetDisableCacheBilling(v bool) *AccountGroupUpdate {
+	_u.mutation.SetDisableCacheBilling(v)
+	return _u
+}
+
+// SetNillableDisableCacheBilling sets the "disable_cache_billing" field if the given value is not nil.
+func (_u *AccountGroupUpdate) SetNillableDisableCacheBilling(v *bool) *AccountGroupUpdate {
+	if v != nil {
+		_u.SetDisableCacheBilling(*v)
+	}
+	return _u
+}
+
 // SetAccount sets the "account" edge to the Account entity.
 func (_u *AccountGroupUpdate) SetAccount(v *Account) *AccountGroupUpdate {
 	return _u.SetAccountID(v.ID)
@@ -190,6 +204,9 @@ func (_u *AccountGroupUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if _u.mutation.AllowedModelsCleared() {
 		_spec.ClearField(accountgroup.FieldAllowedModels, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.DisableCacheBilling(); ok {
+		_spec.SetField(accountgroup.FieldDisableCacheBilling, field.TypeBool, value)
 	}
 	if _u.mutation.AccountCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -336,6 +353,20 @@ func (_u *AccountGroupUpdateOne) ClearAllowedModels() *AccountGroupUpdateOne {
 	return _u
 }
 
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (_u *AccountGroupUpdateOne) SetDisableCacheBilling(v bool) *AccountGroupUpdateOne {
+	_u.mutation.SetDisableCacheBilling(v)
+	return _u
+}
+
+// SetNillableDisableCacheBilling sets the "disable_cache_billing" field if the given value is not nil.
+func (_u *AccountGroupUpdateOne) SetNillableDisableCacheBilling(v *bool) *AccountGroupUpdateOne {
+	if v != nil {
+		_u.SetDisableCacheBilling(*v)
+	}
+	return _u
+}
+
 // SetAccount sets the "account" edge to the Account entity.
 func (_u *AccountGroupUpdateOne) SetAccount(v *Account) *AccountGroupUpdateOne {
 	return _u.SetAccountID(v.ID)
@@ -461,6 +492,9 @@ func (_u *AccountGroupUpdateOne) sqlSave(ctx context.Context) (_node *AccountGro
 	}
 	if _u.mutation.AllowedModelsCleared() {
 		_spec.ClearField(accountgroup.FieldAllowedModels, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.DisableCacheBilling(); ok {
+		_spec.SetField(accountgroup.FieldDisableCacheBilling, field.TypeBool, value)
 	}
 	if _u.mutation.AccountCleared() {
 		edge := &sqlgraph.EdgeSpec{

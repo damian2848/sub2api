@@ -36,6 +36,9 @@ func (AccountGroup) Fields() []ent.Field {
 		field.JSON("allowed_models", []string{}).
 			Optional().
 			SchemaType(map[string]string{dialect.Postgres: "jsonb"}),
+		// disable_cache_billing: 是否禁用账号在该分组内的缓存计费（所有 token 按输入输出显示与计价）
+		field.Bool("disable_cache_billing").
+			Default(false),
 		field.Time("created_at").
 			Immutable().
 			Default(time.Now).

@@ -782,21 +782,30 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	ApplyForwardImageBillingResolution(result)
 	logServiceTierBillingDowngrade("service.gateway", account, result.RequestID, ApplyForwardServiceTierBillingResolution(result))
 
-	// 强制缓存计费：将 input_tokens 转为 cache_read_input_tokens
-	// 用于粘性会话切换时的特殊计费处理
-	if input.ForceCacheBilling && result.Usage.InputTokens > 0 {
-		logger.LegacyPrintf("service.gateway", "force_cache_billing: %d input_tokens → cache_read_input_tokens (account=%d)",
-			result.Usage.InputTokens, account.ID)
-		result.Usage.CacheReadInputTokens += result.Usage.InputTokens
-		result.Usage.InputTokens = 0
-	}
+	disableCacheBilling := account.IsCacheBillingDisabledInGroup(effectiveGroupIDFromAPIKey(apiKey))
 
-	// Cache TTL Override: 确保计费时 token 分类与账号设置一致。
-	// 账号级设置优先；全局 1h 请求注入开启时，默认把 usage 计费归回 5m。
+	// 账号在该分组禁用缓存计费时，将所有缓存 token 合并回普通输入，不按缓存价计费，
+	// 并跳过强制缓存计费与 Cache TTL 覆盖。
 	cacheTTLOverridden := false
-	if overrideTarget, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok {
-		applyCacheTTLOverride(&result.Usage, overrideTarget)
-		cacheTTLOverridden = (result.Usage.CacheCreation5mTokens + result.Usage.CacheCreation1hTokens) > 0
+	if disableCacheBilling {
+		applyDisableCacheBillingToClaudeUsage(&result.Usage)
+		result.CacheStorageTokenHours = 0
+	} else {
+		// 强制缓存计费：将 input_tokens 转为 cache_read_input_tokens
+		// 用于粘性会话切换时的特殊计费处理
+		if input.ForceCacheBilling && result.Usage.InputTokens > 0 {
+			logger.LegacyPrintf("service.gateway", "force_cache_billing: %d input_tokens → cache_read_input_tokens (account=%d)",
+				result.Usage.InputTokens, account.ID)
+			result.Usage.CacheReadInputTokens += result.Usage.InputTokens
+			result.Usage.InputTokens = 0
+		}
+
+		// Cache TTL Override: 确保计费时 token 分类与账号设置一致。
+		// 账号级设置优先；全局 1h 请求注入开启时，默认把 usage 计费归回 5m。
+		if overrideTarget, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok {
+			applyCacheTTLOverride(&result.Usage, overrideTarget)
+			cacheTTLOverridden = (result.Usage.CacheCreation5mTokens + result.Usage.CacheCreation1hTokens) > 0
+		}
 	}
 
 	multiplier, imageMultiplier, pricingAt := s.recordUsageMultipliers(ctx, apiKey, user, input.PricingAt)
@@ -991,7 +1000,14 @@ func (s *GatewayService) QuoteUsageCost(ctx context.Context, input *RecordUsageI
 	}
 	multiplier, imageMultiplier, pricingAt := s.recordUsageMultipliers(ctx, input.APIKey, user, input.PricingAt)
 	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Result, input.ChannelUsageFields)
-	cost := s.calculateRecordUsageCost(ctx, input.Result, input.APIKey, billingModel, multiplier, imageMultiplier, pricingAt)
+	quotedResult := input.Result
+	if input.Account != nil && input.Account.IsCacheBillingDisabledInGroup(effectiveGroupIDFromAPIKey(input.APIKey)) && quotedResult != nil {
+		copied := *quotedResult
+		applyDisableCacheBillingToClaudeUsage(&copied.Usage)
+		copied.CacheStorageTokenHours = 0
+		quotedResult = &copied
+	}
+	cost := s.calculateRecordUsageCost(ctx, quotedResult, input.APIKey, billingModel, multiplier, imageMultiplier, pricingAt)
 	if cost == nil {
 		return 0
 	}

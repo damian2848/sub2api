@@ -1429,11 +1429,13 @@ export default {
       billingRateMultiplier: '账号计费倍率',
       billingRateMultiplierHint: '0 表示不计费，仅影响账号计费',
       groupModelLimits: {
-        title: '各分组可用模型',
-        hint: '账号属于多个分组时，可以限制它在某个分组里只服务部分模型；只能在账号本身支持的模型里收窄。默认不限制。',
+        title: '各分组配置',
+        hint: '账号属于多个分组时，可按分组分别限制可用模型（默认不限制）以及是否禁用缓存计费（默认正常计价）。',
         allModels: '全部模型',
         selectedModels: '仅限部分',
-        emptyHint: '还没有选择模型，保存后该分组仍按不限制处理。'
+        emptyHint: '还没有选择模型，保存后该分组仍按不限制处理。',
+        disableCacheBilling: '禁用缓存计费',
+        disableCacheBillingHint: '开启后所有 token 按输入输出计费与显示，不按缓存价计费；关闭则正常计价'
       },
       expiresAt: '过期时间',
       expiresAtHint: '留空表示不过期',

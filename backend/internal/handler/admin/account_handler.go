@@ -157,7 +157,10 @@ type UpdateAccountRequest struct {
 	GroupIDs                *[]int64           `json:"group_ids"`
 	// GroupAllowedModels 按分组 ID 覆盖账号在各分组内可用的模型；省略则不改，
 	// 传 {} 或省略某个分组则该分组恢复为不限制。
-	GroupAllowedModels      map[int64][]string `json:"group_allowed_models"`
+	GroupAllowedModels map[int64][]string `json:"group_allowed_models"`
+	// GroupDisableCacheBilling 按分组 ID 覆盖账号在各分组内是否禁用缓存计费；省略则不改，
+	// 传 {} 或省略某个分组则该分组恢复为 false（正常计价）。
+	GroupDisableCacheBilling map[int64]bool `json:"group_disable_cache_billing"`
 	ExpiresAt               *int64         `json:"expires_at"`
 	AutoPauseOnExpired      *bool          `json:"auto_pause_on_expired"`
 	ProbeEnabled            *bool          `json:"upstream_billing_probe_enabled"`
@@ -1196,8 +1199,9 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		RateMultiplier:        req.RateMultiplier,
 		LoadFactor:            req.LoadFactor,
 		Status:                req.Status,
-		GroupIDs:              req.GroupIDs,
-		GroupAllowedModels:    req.GroupAllowedModels,
+		GroupIDs:                 req.GroupIDs,
+		GroupAllowedModels:       req.GroupAllowedModels,
+		GroupDisableCacheBilling: req.GroupDisableCacheBilling,
 		ExpiresAt:             req.ExpiresAt,
 		AutoPauseOnExpired:    req.AutoPauseOnExpired,
 		ProbeEnabled:          req.ProbeEnabled,

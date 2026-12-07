@@ -501,6 +501,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(
+				c,
+				account.IsCacheBillingDisabledInGroup(apiKey.GroupID),
+				service.CacheBillingFormatAnthropic,
+			)
 			if account.Platform == service.PlatformAntigravity {
 				result, err = h.antigravityGatewayService.ForwardGemini(
 					requestCtx,
@@ -519,6 +524,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 				result, err = h.geminiCompatService.Forward(requestCtx, c, account, body)
 			}
+			finishDisableCacheWriter()
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
 			}
@@ -927,7 +933,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if fs.SwitchCount > 0 {
 				requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 			}
-			if fs.ForceCacheBilling {
+			disableCacheBilling := account.IsCacheBillingDisabledInGroup(currentAPIKey.GroupID)
+			if fs.ForceCacheBilling && !disableCacheBilling {
 				requestCtx = service.WithForceCacheBilling(requestCtx)
 			}
 			if channelMapping.Mapped {
@@ -941,11 +948,17 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(
+				c,
+				disableCacheBilling,
+				service.CacheBillingFormatAnthropic,
+			)
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, attemptBody, hasBoundSession)
 			} else {
 				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
 			}
+			finishDisableCacheWriter()
 
 			// 兜底释放串行锁（正常情况已通过回调提前释放）
 			if queueRelease != nil {

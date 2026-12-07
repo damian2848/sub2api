@@ -308,6 +308,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		}
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")
+		disableCacheBilling := account.IsCacheBillingDisabledInGroup(apiKey.GroupID)
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured")
@@ -320,7 +321,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			if sessionHash != "" {
 				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionHash)
 			}
+			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.geminiCompatService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody)
+			finishDisableCacheWriter()
 		} else if shouldUseAntigravityCompat(account) {
 			if h.antigravityGatewayService == nil {
 				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "Antigravity compatibility service is not configured")
@@ -330,9 +333,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			}
 			setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
+			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.antigravityGatewayService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody, parsedReq)
+			finishDisableCacheWriter()
 		} else {
+			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.gatewayService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody, parsedReq)
+			finishDisableCacheWriter()
 		}
 
 		if accountReleaseFunc != nil {

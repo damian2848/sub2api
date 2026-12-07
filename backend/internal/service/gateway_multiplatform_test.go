@@ -131,6 +131,9 @@ func (m *mockAccountRepoForPlatform) BindGroups(ctx context.Context, accountID i
 func (m *mockAccountRepoForPlatform) SetGroupAllowedModels(ctx context.Context, accountID int64, allowed map[int64][]string) error {
 	return nil
 }
+func (m *mockAccountRepoForPlatform) SetGroupDisableCacheBilling(ctx context.Context, accountID int64, disabled map[int64]bool) error {
+	return nil
+}
 func (m *mockAccountRepoForPlatform) ListSchedulable(ctx context.Context) ([]Account, error) {
 	return nil, nil
 }

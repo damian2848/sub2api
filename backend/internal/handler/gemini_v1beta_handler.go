@@ -753,6 +753,11 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
+		finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(
+			c,
+			account.IsCacheBillingDisabledInGroup(apiKey.GroupID),
+			service.CacheBillingFormatGemini,
+		)
 		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 			result, err = h.antigravityGatewayService.ForwardGemini(
 				requestCtx,
@@ -771,6 +776,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			}
 			result, err = h.geminiCompatService.ForwardNative(requestCtx, c, account, modelName, action, stream, body)
 		}
+		finishDisableCacheWriter()
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
 		}

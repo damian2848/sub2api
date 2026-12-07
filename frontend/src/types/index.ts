@@ -1640,6 +1640,8 @@ export interface AccountGroupBinding {
   priority: number
   // Models the account may serve in this group; omitted means no limit.
   allowed_models?: string[]
+  // When true, all tokens in this group are billed and displayed as normal input/output without cache pricing.
+  disable_cache_billing?: boolean
   created_at: string
 }
 
@@ -1658,6 +1660,7 @@ export interface UpdateAccountRequest {
   status?: 'active' | 'inactive' | 'error'
   group_ids?: number[]
   group_allowed_models?: Record<number, string[]>
+  group_disable_cache_billing?: Record<number, boolean>
   expires_at?: number | null
   auto_pause_on_expired?: boolean
   upstream_billing_probe_enabled?: boolean

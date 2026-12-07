@@ -5088,21 +5088,22 @@ func (m *AccountMutation) ResetEdge(name string) error {
 // AccountGroupMutation represents an operation that mutates the AccountGroup nodes in the graph.
 type AccountGroupMutation struct {
 	config
-	op                   Op
-	typ                  string
-	priority             *int
-	addpriority          *int
-	allowed_models       *[]string
-	appendallowed_models []string
-	created_at           *time.Time
-	clearedFields        map[string]struct{}
-	account              *int64
-	clearedaccount       bool
-	group                *int64
-	clearedgroup         bool
-	done                 bool
-	oldValue             func(context.Context) (*AccountGroup, error)
-	predicates           []predicate.AccountGroup
+	op                    Op
+	typ                   string
+	priority              *int
+	addpriority           *int
+	allowed_models        *[]string
+	appendallowed_models  []string
+	disable_cache_billing *bool
+	created_at            *time.Time
+	clearedFields         map[string]struct{}
+	account               *int64
+	clearedaccount        bool
+	group                 *int64
+	clearedgroup          bool
+	done                  bool
+	oldValue              func(context.Context) (*AccountGroup, error)
+	predicates            []predicate.AccountGroup
 }
 
 var _ ent.Mutation = (*AccountGroupMutation)(nil)
@@ -5268,6 +5269,25 @@ func (m *AccountGroupMutation) ResetAllowedModels() {
 	delete(m.clearedFields, accountgroup.FieldAllowedModels)
 }
 
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (m *AccountGroupMutation) SetDisableCacheBilling(b bool) {
+	m.disable_cache_billing = &b
+}
+
+// DisableCacheBilling returns the value of the "disable_cache_billing" field in the mutation.
+func (m *AccountGroupMutation) DisableCacheBilling() (r bool, exists bool) {
+	v := m.disable_cache_billing
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetDisableCacheBilling resets all changes to the "disable_cache_billing" field.
+func (m *AccountGroupMutation) ResetDisableCacheBilling() {
+	m.disable_cache_billing = nil
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *AccountGroupMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -5375,7 +5395,7 @@ func (m *AccountGroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AccountGroupMutation) Fields() []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 6)
 	if m.account != nil {
 		fields = append(fields, accountgroup.FieldAccountID)
 	}
@@ -5387,6 +5407,9 @@ func (m *AccountGroupMutation) Fields() []string {
 	}
 	if m.allowed_models != nil {
 		fields = append(fields, accountgroup.FieldAllowedModels)
+	}
+	if m.disable_cache_billing != nil {
+		fields = append(fields, accountgroup.FieldDisableCacheBilling)
 	}
 	if m.created_at != nil {
 		fields = append(fields, accountgroup.FieldCreatedAt)
@@ -5407,6 +5430,8 @@ func (m *AccountGroupMutation) Field(name string) (ent.Value, bool) {
 		return m.Priority()
 	case accountgroup.FieldAllowedModels:
 		return m.AllowedModels()
+	case accountgroup.FieldDisableCacheBilling:
+		return m.DisableCacheBilling()
 	case accountgroup.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -5452,6 +5477,13 @@ func (m *AccountGroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetAllowedModels(v)
+		return nil
+	case accountgroup.FieldDisableCacheBilling:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDisableCacheBilling(v)
 		return nil
 	case accountgroup.FieldCreatedAt:
 		v, ok := value.(time.Time)
@@ -5544,6 +5576,9 @@ func (m *AccountGroupMutation) ResetField(name string) error {
 		return nil
 	case accountgroup.FieldAllowedModels:
 		m.ResetAllowedModels()
+		return nil
+	case accountgroup.FieldDisableCacheBilling:
+		m.ResetDisableCacheBilling()
 		return nil
 	case accountgroup.FieldCreatedAt:
 		m.ResetCreatedAt()

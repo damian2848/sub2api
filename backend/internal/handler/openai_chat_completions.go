@@ -262,6 +262,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
+			defer service.WrapDisableCacheBillingResponseWriter(c, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatOpenAI)()
 			return h.gatewayService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody, promptCacheKey, "")
 		}()
 		var cyberBlockBodyChat []byte

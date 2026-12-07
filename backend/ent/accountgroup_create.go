@@ -56,6 +56,20 @@ func (_c *AccountGroupCreate) SetAllowedModels(v []string) *AccountGroupCreate {
 	return _c
 }
 
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (_c *AccountGroupCreate) SetDisableCacheBilling(v bool) *AccountGroupCreate {
+	_c.mutation.SetDisableCacheBilling(v)
+	return _c
+}
+
+// SetNillableDisableCacheBilling sets the "disable_cache_billing" field if the given value is not nil.
+func (_c *AccountGroupCreate) SetNillableDisableCacheBilling(v *bool) *AccountGroupCreate {
+	if v != nil {
+		_c.SetDisableCacheBilling(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *AccountGroupCreate) SetCreatedAt(v time.Time) *AccountGroupCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -119,6 +133,10 @@ func (_c *AccountGroupCreate) defaults() {
 		v := accountgroup.DefaultPriority
 		_c.mutation.SetPriority(v)
 	}
+	if _, ok := _c.mutation.DisableCacheBilling(); !ok {
+		v := accountgroup.DefaultDisableCacheBilling
+		_c.mutation.SetDisableCacheBilling(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := accountgroup.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -135,6 +153,9 @@ func (_c *AccountGroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.Priority(); !ok {
 		return &ValidationError{Name: "priority", err: errors.New(`ent: missing required field "AccountGroup.priority"`)}
+	}
+	if _, ok := _c.mutation.DisableCacheBilling(); !ok {
+		return &ValidationError{Name: "disable_cache_billing", err: errors.New(`ent: missing required field "AccountGroup.disable_cache_billing"`)}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "AccountGroup.created_at"`)}
@@ -175,6 +196,10 @@ func (_c *AccountGroupCreate) createSpec() (*AccountGroup, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.AllowedModels(); ok {
 		_spec.SetField(accountgroup.FieldAllowedModels, field.TypeJSON, value)
 		_node.AllowedModels = value
+	}
+	if value, ok := _c.mutation.DisableCacheBilling(); ok {
+		_spec.SetField(accountgroup.FieldDisableCacheBilling, field.TypeBool, value)
+		_node.DisableCacheBilling = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(accountgroup.FieldCreatedAt, field.TypeTime, value)
@@ -326,6 +351,18 @@ func (u *AccountGroupUpsert) ClearAllowedModels() *AccountGroupUpsert {
 	return u
 }
 
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (u *AccountGroupUpsert) SetDisableCacheBilling(v bool) *AccountGroupUpsert {
+	u.Set(accountgroup.FieldDisableCacheBilling, v)
+	return u
+}
+
+// UpdateDisableCacheBilling sets the "disable_cache_billing" field to the value that was provided on create.
+func (u *AccountGroupUpsert) UpdateDisableCacheBilling() *AccountGroupUpsert {
+	u.SetExcluded(accountgroup.FieldDisableCacheBilling)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -438,6 +475,20 @@ func (u *AccountGroupUpsertOne) UpdateAllowedModels() *AccountGroupUpsertOne {
 func (u *AccountGroupUpsertOne) ClearAllowedModels() *AccountGroupUpsertOne {
 	return u.Update(func(s *AccountGroupUpsert) {
 		s.ClearAllowedModels()
+	})
+}
+
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (u *AccountGroupUpsertOne) SetDisableCacheBilling(v bool) *AccountGroupUpsertOne {
+	return u.Update(func(s *AccountGroupUpsert) {
+		s.SetDisableCacheBilling(v)
+	})
+}
+
+// UpdateDisableCacheBilling sets the "disable_cache_billing" field to the value that was provided on create.
+func (u *AccountGroupUpsertOne) UpdateDisableCacheBilling() *AccountGroupUpsertOne {
+	return u.Update(func(s *AccountGroupUpsert) {
+		s.UpdateDisableCacheBilling()
 	})
 }
 
@@ -696,6 +747,20 @@ func (u *AccountGroupUpsertBulk) UpdateAllowedModels() *AccountGroupUpsertBulk {
 func (u *AccountGroupUpsertBulk) ClearAllowedModels() *AccountGroupUpsertBulk {
 	return u.Update(func(s *AccountGroupUpsert) {
 		s.ClearAllowedModels()
+	})
+}
+
+// SetDisableCacheBilling sets the "disable_cache_billing" field.
+func (u *AccountGroupUpsertBulk) SetDisableCacheBilling(v bool) *AccountGroupUpsertBulk {
+	return u.Update(func(s *AccountGroupUpsert) {
+		s.SetDisableCacheBilling(v)
+	})
+}
+
+// UpdateDisableCacheBilling sets the "disable_cache_billing" field to the value that was provided on create.
+func (u *AccountGroupUpsertBulk) UpdateDisableCacheBilling() *AccountGroupUpsertBulk {
+	return u.Update(func(s *AccountGroupUpsert) {
+		s.UpdateDisableCacheBilling()
 	})
 }
 

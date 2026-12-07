@@ -126,6 +126,9 @@ func (m *sessionWindowMockRepo) BindGroups(context.Context, int64, []int64) erro
 func (m *sessionWindowMockRepo) SetGroupAllowedModels(context.Context, int64, map[int64][]string) error {
 	panic("unexpected")
 }
+func (m *sessionWindowMockRepo) SetGroupDisableCacheBilling(context.Context, int64, map[int64]bool) error {
+	panic("unexpected")
+}
 func (m *sessionWindowMockRepo) ListSchedulable(context.Context) ([]Account, error) {
 	panic("unexpected")
 }

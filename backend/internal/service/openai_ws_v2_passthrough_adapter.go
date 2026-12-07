@@ -33,6 +33,8 @@ type openAIWSClientFrameConn struct {
 	// Upstream reports its own catalog ETag; clients compare it with the ETag
 	// of the manifest the gateway served them.
 	rewriteModelsETag func([]byte) []byte
+	// When disable_cache_billing is enabled for account+group, strip cache token details.
+	rewriteUsage func([]byte) []byte
 }
 
 // openAIWSPolicyEnforcingFrameConn wraps a client-side FrameConn and runs
@@ -660,6 +662,9 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 		if c.rewriteModelsETag != nil {
 			payload = c.rewriteModelsETag(payload)
 		}
+		if c.rewriteUsage != nil {
+			payload = c.rewriteUsage(payload)
+		}
 	}
 	return c.conn.Write(ctx, msgType, payload)
 }
@@ -981,6 +986,13 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		},
 		rewriteModelsETag: func(payload []byte) []byte {
 			return rewriteCodexResponseMetadataModelsETag(getOpenAIGroupIDFromContext(c), payload)
+		},
+		rewriteUsage: func(payload []byte) []byte {
+			groupID := getOpenAIGroupIDFromContext(c)
+			if groupID > 0 && account.IsCacheBillingDisabledInGroup(&groupID) {
+				return RewriteDisableCacheBillingUsageJSON(CacheBillingFormatOpenAI, payload)
+			}
+			return payload
 		},
 	}
 	policyClientConn := &openAIWSPolicyEnforcingFrameConn{

@@ -3352,6 +3352,7 @@
 
       <AccountGroupModelLimits
         v-model="groupAllowedModels"
+        v-model:disable-cache-billing="groupDisableCacheBilling"
         :groups="groupsForModelLimits"
         :platform="account?.platform"
         :account-id="account?.id"
@@ -3456,8 +3457,11 @@ import GroupSelector from '@/components/common/GroupSelector.vue'
 import AccountGroupModelLimits from '@/components/account/AccountGroupModelLimits.vue'
 import {
   buildGroupAllowedModelsPayload,
+  buildGroupDisableCacheBillingPayload,
   groupAllowedModelsFromAccount,
-  type GroupAllowedModels
+  groupDisableCacheBillingFromAccount,
+  type GroupAllowedModels,
+  type GroupDisableCacheBilling
 } from '@/components/account/groupAllowedModels'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import GrokModelDiagnosticsPanel from '@/components/account/GrokModelDiagnosticsPanel.vue'
@@ -3567,8 +3571,9 @@ const selectableGroups = computed(() => {
   return Array.from(groups.values())
 })
 
-// 各分组内的可用模型限制，按当前勾选的分组顺序展示
+// 各分组内的可用模型限制与禁用缓存计费配置，按当前勾选的分组顺序展示
 const groupAllowedModels = ref<GroupAllowedModels>({})
+const groupDisableCacheBilling = ref<GroupDisableCacheBilling>({})
 const groupsForModelLimits = computed(() => {
   const byId = new Map(selectableGroups.value.map(group => [group.id, group]))
   return form.group_ids.flatMap(id => {
@@ -4692,6 +4697,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     : 'active'
   form.group_ids = newAccount.group_ids || []
   groupAllowedModels.value = groupAllowedModelsFromAccount(newAccount)
+  groupDisableCacheBilling.value = groupDisableCacheBillingFromAccount(newAccount)
   form.expires_at = newAccount.expires_at ?? null
 
   // Load intercept warmup requests setting (applies to all account types)
@@ -5752,6 +5758,10 @@ const handleSubmit = async () => {
     }
     updatePayload.auto_pause_on_expired = autoPauseOnExpired.value
     updatePayload.group_allowed_models = buildGroupAllowedModelsPayload(form.group_ids, groupAllowedModels.value)
+    updatePayload.group_disable_cache_billing = buildGroupDisableCacheBillingPayload(
+      form.group_ids,
+      groupDisableCacheBilling.value
+    )
     if (props.account.type === 'apikey') {
       if (form.name === props.account.name) delete updatePayload.name
       if (form.notes === (props.account.notes || '')) delete updatePayload.notes

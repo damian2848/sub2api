@@ -85,6 +85,8 @@ type AccountRepository interface {
 	BindGroups(ctx context.Context, accountID int64, groupIDs []int64) error
 	// SetGroupAllowedModels 覆盖账号在各已绑定分组内的模型限制，未列出的分组恢复为不限制。
 	SetGroupAllowedModels(ctx context.Context, accountID int64, allowed map[int64][]string) error
+	// SetGroupDisableCacheBilling 覆盖账号在各已绑定分组内的禁用缓存计费开关，未列出的分组恢复为 false。
+	SetGroupDisableCacheBilling(ctx context.Context, accountID int64, disabled map[int64]bool) error
 
 	ListSchedulable(ctx context.Context) ([]Account, error)
 	ListSchedulableByGroupID(ctx context.Context, groupID int64) ([]Account, error)

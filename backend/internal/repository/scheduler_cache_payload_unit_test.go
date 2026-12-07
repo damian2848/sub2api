@@ -41,7 +41,7 @@ func TestSchedulerCacheAccountOmitsExpandedGroups(t *testing.T) {
 			for i := 1; i <= groupCount; i++ {
 				expected.GroupIDs = append(expected.GroupIDs, int64(i))
 				expected.AccountGroups = append(expected.AccountGroups, service.AccountGroup{
-					AccountID: expected.ID, GroupID: int64(i), Priority: i, CreatedAt: now,
+					AccountID: expected.ID, GroupID: int64(i), Priority: i, DisableCacheBilling: i%2 == 1, CreatedAt: now,
 				})
 			}
 			account := expected

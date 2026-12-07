@@ -495,7 +495,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		writeCtx, cancel := newOpenAIWSDownstreamWriteContext(ctx, hooks, s.openAIWSWriteTimeout())
 		defer cancel()
 		message = restoreCodexToolNamesFromContext(c, message)
-		message = rewriteCodexResponseMetadataModelsETag(getOpenAIGroupIDFromContext(c), message)
+		groupID := getOpenAIGroupIDFromContext(c)
+		message = rewriteCodexResponseMetadataModelsETag(groupID, message)
+		if groupID > 0 && account.IsCacheBillingDisabledInGroup(&groupID) {
+			message = RewriteDisableCacheBillingUsageJSON(CacheBillingFormatOpenAI, message)
+		}
 		return clientConn.Write(writeCtx, coderws.MessageText, message)
 	}
 

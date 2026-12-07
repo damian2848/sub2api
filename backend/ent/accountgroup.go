@@ -26,6 +26,8 @@ type AccountGroup struct {
 	Priority int `json:"priority,omitempty"`
 	// AllowedModels holds the value of the "allowed_models" field.
 	AllowedModels []string `json:"allowed_models,omitempty"`
+	// DisableCacheBilling holds the value of the "disable_cache_billing" field.
+	DisableCacheBilling bool `json:"disable_cache_billing,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -74,6 +76,8 @@ func (*AccountGroup) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case accountgroup.FieldAllowedModels:
 			values[i] = new([]byte)
+		case accountgroup.FieldDisableCacheBilling:
+			values[i] = new(sql.NullBool)
 		case accountgroup.FieldAccountID, accountgroup.FieldGroupID, accountgroup.FieldPriority:
 			values[i] = new(sql.NullInt64)
 		case accountgroup.FieldCreatedAt:
@@ -118,6 +122,12 @@ func (_m *AccountGroup) assignValues(columns []string, values []any) error {
 				if err := json.Unmarshal(*value, &_m.AllowedModels); err != nil {
 					return fmt.Errorf("unmarshal field allowed_models: %w", err)
 				}
+			}
+		case accountgroup.FieldDisableCacheBilling:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field disable_cache_billing", values[i])
+			} else if value.Valid {
+				_m.DisableCacheBilling = value.Bool
 			}
 		case accountgroup.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -181,6 +191,9 @@ func (_m *AccountGroup) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("allowed_models=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AllowedModels))
+	builder.WriteString(", ")
+	builder.WriteString("disable_cache_billing=")
+	builder.WriteString(fmt.Sprintf("%v", _m.DisableCacheBilling))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

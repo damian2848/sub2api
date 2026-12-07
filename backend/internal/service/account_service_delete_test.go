@@ -131,6 +131,10 @@ func (s *accountRepoStub) SetGroupAllowedModels(ctx context.Context, accountID i
 	panic("unexpected SetGroupAllowedModels call")
 }
 
+func (s *accountRepoStub) SetGroupDisableCacheBilling(ctx context.Context, accountID int64, disabled map[int64]bool) error {
+	panic("unexpected SetGroupDisableCacheBilling call")
+}
+
 func (s *accountRepoStub) ListSchedulable(ctx context.Context) ([]Account, error) {
 	panic("unexpected ListSchedulable call")
 }

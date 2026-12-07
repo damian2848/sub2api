@@ -512,13 +512,14 @@ func AccountGroupFromService(ag *service.AccountGroup) *AccountGroup {
 		return nil
 	}
 	return &AccountGroup{
-		AccountID:     ag.AccountID,
-		GroupID:       ag.GroupID,
-		Priority:      ag.Priority,
-		AllowedModels: ag.AllowedModels,
-		CreatedAt:     ag.CreatedAt,
-		Account:       AccountFromServiceShallow(ag.Account),
-		Group:         GroupFromServiceShallow(ag.Group),
+		AccountID:           ag.AccountID,
+		GroupID:             ag.GroupID,
+		Priority:            ag.Priority,
+		AllowedModels:       ag.AllowedModels,
+		DisableCacheBilling: ag.DisableCacheBilling,
+		CreatedAt:           ag.CreatedAt,
+		Account:             AccountFromServiceShallow(ag.Account),
+		Group:               GroupFromServiceShallow(ag.Group),
 	}
 }
 

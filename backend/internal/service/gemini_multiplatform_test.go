@@ -116,6 +116,9 @@ func (m *mockAccountRepoForGemini) BindGroups(ctx context.Context, accountID int
 func (m *mockAccountRepoForGemini) SetGroupAllowedModels(ctx context.Context, accountID int64, allowed map[int64][]string) error {
 	return nil
 }
+func (m *mockAccountRepoForGemini) SetGroupDisableCacheBilling(ctx context.Context, accountID int64, disabled map[int64]bool) error {
+	return nil
+}
 func (m *mockAccountRepoForGemini) ListSchedulable(ctx context.Context) ([]Account, error) {
 	return nil, nil
 }

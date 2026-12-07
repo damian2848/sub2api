@@ -1317,11 +1317,13 @@ export default {
       billingRateMultiplier: 'Billing Rate Multiplier',
       billingRateMultiplierHint: '0 = free, affects account billing only',
       groupModelLimits: {
-        title: 'Models per group',
-        hint: 'When this account belongs to several groups, you can limit which of its models a group may use. Limits can only narrow the models the account already supports. No limit by default.',
+        title: 'Per-group settings',
+        hint: 'When this account belongs to several groups, you can limit which models each group may use (unrestricted by default) and choose whether to disable cache billing per group (normal pricing by default).',
         allModels: 'All models',
         selectedModels: 'Only selected',
-        emptyHint: 'No models selected yet; this group stays unrestricted after saving.'
+        emptyHint: 'No models selected yet; this group stays unrestricted after saving.',
+        disableCacheBilling: 'Disable cache billing',
+        disableCacheBillingHint: 'When enabled, all tokens are billed and displayed as regular input/output without cache pricing; when off, normal pricing applies'
       },
       expiresAt: 'Expires At',
       expiresAtHint: 'Leave empty for no expiration',

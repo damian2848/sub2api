@@ -17,7 +17,10 @@ type AccountGroup struct {
 	// 为空表示不限制，沿用账号自身支持的模型；它只能在账号支持的范围内收窄，
 	// 账号本身是否支持某个模型仍由 IsModelSupported 判断。
 	AllowedModels []string
-	CreatedAt     time.Time
+	// DisableCacheBilling 禁用该账号在这个分组里的缓存计费：开启时所有 token 按普通
+	// 输入输出计价并在日志与客户端 API 响应体中按输入输出显示；关闭时正常计价。
+	DisableCacheBilling bool
+	CreatedAt           time.Time
 
 	Account *Account
 	Group   *Group
@@ -77,6 +80,30 @@ func ValidateGroupAllowedModels(allowed map[int64][]string) error {
 		}
 	}
 	return nil
+}
+
+// ValidateGroupDisableCacheBilling 校验按分组设置的禁用缓存计费开关：分组 ID 必须为正数。
+func ValidateGroupDisableCacheBilling(disabled map[int64]bool) error {
+	for groupID := range disabled {
+		if groupID <= 0 {
+			return infraerrors.BadRequest("ACCOUNT_GROUP_DISABLE_CACHE_BILLING_INVALID_GROUP", "group id must be positive")
+		}
+	}
+	return nil
+}
+
+// IsCacheBillingDisabledInGroup 判断账号在指定分组内是否禁用缓存计费。
+// 没有分组上下文或未绑定该分组时返回 false（默认正常计价）。
+func (a *Account) IsCacheBillingDisabledInGroup(groupID *int64) bool {
+	if a == nil || groupID == nil || *groupID <= 0 {
+		return false
+	}
+	for i := range a.AccountGroups {
+		if a.AccountGroups[i].GroupID == *groupID {
+			return a.AccountGroups[i].DisableCacheBilling
+		}
+	}
+	return false
 }
 
 // GroupAllowedModels 返回账号在指定分组内的模型限制；未绑定该分组或未设置限制时返回 nil。

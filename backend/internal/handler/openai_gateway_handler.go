@@ -827,6 +827,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
+			defer service.WrapDisableCacheBillingResponseWriter(c, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatOpenAI)()
 			return h.gatewayService.Forward(c.Request.Context(), c, account, attemptBody)
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
@@ -1430,6 +1431,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
+			defer service.WrapDisableCacheBillingResponseWriter(c, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatAnthropic)()
 			return h.gatewayService.ForwardAsAnthropic(c.Request.Context(), c, account, forwardBody, promptCacheKey, defaultMappedModel)
 		}()
 		var cyberBlockBodyMsg []byte

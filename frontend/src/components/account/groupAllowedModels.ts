@@ -28,3 +28,37 @@ export function buildGroupAllowedModelsPayload(groupIds: number[], limits: Group
   }
   return payload
 }
+
+/** Per-group cache billing disable switch keyed by group ID; missing or false means normal billing. */
+export type GroupDisableCacheBilling = Record<number, boolean>
+
+/** Reads the per-group disable_cache_billing flags stored on the account's group bindings. */
+export function groupDisableCacheBillingFromAccount(
+  account: Pick<Account, 'account_groups'> | null | undefined
+): GroupDisableCacheBilling {
+  const disabled: GroupDisableCacheBilling = {}
+  for (const binding of account?.account_groups ?? []) {
+    if (binding.disable_cache_billing) {
+      disabled[binding.group_id] = true
+    }
+  }
+  return disabled
+}
+
+/**
+ * Builds the update payload for per-group disable_cache_billing: only groups
+ * the account stays bound to and explicitly enabled. The backend treats every
+ * group left out as false (normal cache billing).
+ */
+export function buildGroupDisableCacheBillingPayload(
+  groupIds: number[],
+  disabled: GroupDisableCacheBilling
+): GroupDisableCacheBilling {
+  const payload: GroupDisableCacheBilling = {}
+  for (const groupId of groupIds) {
+    if (disabled[groupId]) {
+      payload[groupId] = true
+    }
+  }
+  return payload
+}
