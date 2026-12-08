@@ -16,7 +16,7 @@ func newPlazaService(channels []Channel, groups []Group, pricing *PricingService
 	repo := &mockChannelRepository{
 		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
 	}
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, pricing, nil, nil)
+	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, nil, pricing, nil, nil)
 }
 
 func plazaPricedChannel(id int64, name string, groupIDs []int64, platform string, models ...string) Channel {
@@ -403,7 +403,7 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	repo := &mockChannelRepository{
 		listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, sentinel },
 	}
-	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{}, nil, nil, nil)
+	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{}, nil, nil, nil, nil)
 	out, err := svc.ListGroups(context.Background())
 	require.Nil(t, out)
 	require.ErrorIs(t, err, sentinel)
@@ -411,7 +411,7 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	svc2 := NewModelPlazaService(
 		&mockChannelRepository{listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, nil }},
 		&stubGroupRepoForAvailable{listActiveErr: sentinel},
-		nil, nil, nil,
+		nil, nil, nil, nil,
 	)
 	out2, err2 := svc2.ListGroups(context.Background())
 	require.Nil(t, out2)
@@ -428,7 +428,7 @@ func newPlazaServiceWithBilling(channels []Channel, groups []Group, groupPlatfor
 	}
 	cs := NewChannelService(repo, nil, nil, nil, nil)
 	bs := NewBillingService(&config.Config{}, catalog)
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, catalog, bs, NewModelPricingResolver(cs, bs))
+	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, nil, catalog, bs, NewModelPricingResolver(cs, bs))
 }
 
 func plazaModelsByName(models []PlazaModel) map[string]PlazaModel {
@@ -581,4 +581,227 @@ func TestListGroups_TimePricingPassthrough(t *testing.T) {
 	require.InDelta(t, 0.5, m.TimePricing.Periods[0].Multiplier, 1e-12)
 	// 展示单价为标准时段价
 	require.InDelta(t, 0.28e-6, *m.Pricing.InputPrice, 1e-15)
+}
+
+type plazaAccountRepoStub struct {
+	AccountRepository
+	byGroup map[int64][]Account
+	err     error
+}
+
+func (s *plazaAccountRepoStub) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if groupID == nil {
+		return nil, nil
+	}
+	allowed := make(map[string]struct{}, len(platforms))
+	for _, p := range platforms {
+		allowed[p] = struct{}{}
+	}
+	var out []Account
+	for _, acc := range s.byGroup[*groupID] {
+		if _, ok := allowed[acc.Platform]; ok {
+			out = append(out, acc)
+		}
+	}
+	return out, nil
+}
+
+func newPlazaServiceWithAccounts(channels []Channel, groups []Group, accountsByGroup map[int64][]Account, pricing *PricingService) *ModelPlazaService {
+	repo := &mockChannelRepository{
+		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
+	}
+	accRepo := &plazaAccountRepoStub{byGroup: accountsByGroup}
+	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, accRepo, pricing, nil, nil)
+}
+
+func TestListPlazaGroups_FiltersChannelModelsByAccountMappingAndSupplementsExtraMappedModels(t *testing.T) {
+	channels := []Channel{{
+		ID: 1, Name: "base", Status: StatusActive, GroupIDs: []int64{3, 23},
+		ModelPricing: []ChannelModelPricing{
+			{Platform: PlatformOpenAI, Models: []string{"gpt-4", "gpt-5.4", "o1-pro"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(2e-6), OutputPrice: testPtrFloat64(8e-6)},
+			{Platform: PlatformOpenAI, Models: []string{"gpt-6*"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(5e-6), OutputPrice: testPtrFloat64(20e-6)},
+			{Platform: PlatformGemini, Models: []string{"gemini-2.5-pro", "gemini-4-neon", "gemini-3.5-transcribe"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(1e-6), OutputPrice: testPtrFloat64(5e-6)},
+		},
+	}}
+	groups := []Group{
+		{ID: 3, Name: "gpt-pro", Platform: PlatformOpenAI, RateMultiplier: 0.2},
+		{ID: 23, Name: "gemini-nocache", Platform: PlatformGemini, RateMultiplier: 0.25},
+	}
+	accounts := map[int64][]Account{
+		3: {{
+			ID: 101, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{
+				"model_mapping": map[string]any{
+					"gpt-5.4":     "gpt-5.4",
+					"gpt-6":       "gpt-6",
+					"gpt-reserve": "gpt-reserve",
+				},
+			},
+		}},
+		23: {{
+			ID: 201, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{
+				"model_mapping": map[string]any{
+					"gemini-4-neon":          "gemini-4-neon",
+					"gemini-4-hydrogen-high": "gemini-4-hydrogen-high",
+				},
+			},
+		}},
+	}
+
+	svc := newPlazaServiceWithAccounts(channels, groups, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+
+	// Group 3 (rate 0.2): only gpt-5.4, gpt-6, gpt-reserve — NOT gpt-4 or o1-pro
+	require.Equal(t, int64(3), out[0].ID)
+	gptModels := plazaModelsByName(out[0].Models)
+	require.Len(t, gptModels, 3)
+	require.Contains(t, gptModels, "gpt-5.4")
+	require.Contains(t, gptModels, "gpt-6")
+	require.Contains(t, gptModels, "gpt-reserve")
+	require.NotContains(t, gptModels, "gpt-4")
+	require.NotContains(t, gptModels, "o1-pro")
+	require.NotNil(t, gptModels["gpt-6"].Pricing, "补充模型应命中渠道通配定价 gpt-6*")
+	require.InDelta(t, 5e-6, *gptModels["gpt-6"].Pricing.InputPrice, 1e-15)
+
+	// Group 23 (rate 0.25): only gemini-4-neon & gemini-4-hydrogen-high
+	require.Equal(t, int64(23), out[1].ID)
+	gemModels := plazaModelsByName(out[1].Models)
+	require.Len(t, gemModels, 2)
+	require.Contains(t, gemModels, "gemini-4-neon")
+	require.Contains(t, gemModels, "gemini-4-hydrogen-high")
+	require.NotContains(t, gemModels, "gemini-2.5-pro")
+	require.NotContains(t, gemModels, "gemini-3.5-transcribe")
+}
+
+func TestListPlazaGroups_RespectsAccountGroupAllowedModelsAndGroupAllowlist(t *testing.T) {
+	channels := []Channel{{
+		ID: 1, Name: "base", Status: StatusActive, GroupIDs: []int64{10, 20},
+		ModelPricing: []ChannelModelPricing{
+			{Platform: PlatformGemini, Models: []string{"gemini-2.5-pro", "gemini-4-neon", "gemini-4-carbon"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(1e-6)},
+		},
+	}}
+	groups := []Group{
+		{ID: 10, Name: "g-restricted-account", Platform: PlatformGemini, RateMultiplier: 0.2},
+		{
+			ID: 20, Name: "g-allowlist", Platform: PlatformGemini, RateMultiplier: 0.3,
+			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gemini-4-carbon"}},
+		},
+	}
+	sharedAcc := Account{
+		ID: 301, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{
+			"model_mapping": map[string]any{
+				"gemini-2.5-pro":  "gemini-2.5-pro",
+				"gemini-4-neon":   "gemini-4-neon",
+				"gemini-4-carbon": "gemini-4-carbon",
+			},
+		},
+		AccountGroups: []AccountGroup{
+			{AccountID: 301, GroupID: 10, AllowedModels: []string{"gemini-4-neon"}},
+			{AccountID: 301, GroupID: 20},
+		},
+	}
+	accounts := map[int64][]Account{
+		10: {sharedAcc},
+		20: {sharedAcc},
+	}
+
+	svc := newPlazaServiceWithAccounts(channels, groups, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+
+	require.Equal(t, int64(10), out[0].ID)
+	require.Len(t, out[0].Models, 1)
+	require.Equal(t, "gemini-4-neon", out[0].Models[0].Name)
+
+	require.Equal(t, int64(20), out[1].ID)
+	require.Len(t, out[1].Models, 1)
+	require.Equal(t, "gemini-4-carbon", out[1].Models[0].Name)
+}
+
+func TestListPlazaGroups_RespectsChannelRestrictModelsAndOmitsGroupsWithoutSchedulableAccounts(t *testing.T) {
+	channels := []Channel{{
+		ID: 1, Name: "restricted", Status: StatusActive, RestrictModels: true, GroupIDs: []int64{10, 20},
+		ModelPricing: []ChannelModelPricing{
+			{Platform: PlatformOpenAI, Models: []string{"gpt-5.4"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(2e-6)},
+		},
+	}}
+	groups := []Group{
+		{ID: 10, Name: "has-account", Platform: PlatformOpenAI, RateMultiplier: 0.2},
+		{ID: 20, Name: "no-schedulable-account", Platform: PlatformOpenAI, RateMultiplier: 0.3},
+	}
+	accounts := map[int64][]Account{
+		10: {{
+			ID: 401, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{
+				"model_mapping": map[string]any{
+					"gpt-5.4":     "gpt-5.4",
+					"gpt-reserve": "gpt-reserve", // 被渠道 RestrictModels 拦下
+				},
+			},
+		}},
+		// group 20 无可调度账号
+	}
+
+	svc := newPlazaServiceWithAccounts(channels, groups, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1, "无可调度账号的分组不应展示")
+	require.Equal(t, int64(10), out[0].ID)
+	require.Len(t, out[0].Models, 1)
+	require.Equal(t, "gpt-5.4", out[0].Models[0].Name)
+}
+
+func TestListPlazaGroups_MixedSchedulingAntigravityMatchesTargetPlatformOnly(t *testing.T) {
+	channels := []Channel{{
+		ID: 1, Name: "base", Status: StatusActive, GroupIDs: []int64{10},
+		ModelPricing: []ChannelModelPricing{
+			{Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4-5", "claude-opus-4-6"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(3e-6)},
+		},
+	}}
+	groups := []Group{
+		{ID: 10, Name: "claude-mixed", Platform: PlatformAnthropic, RateMultiplier: 0.5},
+	}
+	accounts := map[int64][]Account{
+		10: {{
+			ID: 501, Platform: PlatformAntigravity, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			Extra: map[string]any{"mixed_scheduling": true},
+			Credentials: map[string]any{
+				"model_mapping": map[string]any{
+					"claude-sonnet-4-5": "claude-sonnet-4-5",
+					"gemini-2.5-pro":    "gemini-2.5-pro", // 非 claude 模型不应混入 anthropic 分组
+				},
+			},
+		}},
+	}
+
+	svc := newPlazaServiceWithAccounts(channels, groups, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Models, 1)
+	require.Equal(t, "claude-sonnet-4-5", out[0].Models[0].Name)
+}
+
+func TestListPlazaGroups_AccountRepoErrorPropagates(t *testing.T) {
+	sentinel := errors.New("account repo down")
+	repo := &mockChannelRepository{
+		listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, nil },
+	}
+	svc := NewModelPlazaService(
+		repo,
+		&stubGroupRepoForAvailable{activeGroups: []Group{{ID: 10, Name: "g", Platform: PlatformOpenAI}}},
+		&plazaAccountRepoStub{err: sentinel},
+		nil, nil, nil,
+	)
+	out, err := svc.ListGroups(context.Background())
+	require.Nil(t, out)
+	require.ErrorIs(t, err, sentinel)
 }

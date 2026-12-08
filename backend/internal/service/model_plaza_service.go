@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 )
 
 // PlazaOfficialPricing 模型广场展示用的官方参考价（USD per token），与计费同源：
@@ -64,11 +67,14 @@ type PlazaGroup struct {
 
 // ModelPlazaService 聚合模型广场数据。
 //
-// 模型枚举来自渠道配置；token 模型的展示单价与阶梯由 BillingService 的阶梯表
-// 查询给出（与扣费走同一条解析链与计费函数），图片/按次模型沿用渠道/分组档位价。
+// 当注入 accountRepo 时，按分组内实际可调度账号（active + schedulable，忽略限流/过载等
+// 瞬态状态）的可用模型能力、账号分组模型限制、分组模型白名单与渠道模型限制裁剪/枚举模型；
+// 渠道配置用于提供定价与 restrict_models 约束；token 模型的展示单价与阶梯由 BillingService
+// 的阶梯表查询给出（与扣费走同一条解析链与计费函数），图片/按次模型沿用渠道/分组档位价。
 type ModelPlazaService struct {
 	channelRepo    ChannelRepository
 	groupRepo      GroupRepository
+	accountRepo    AccountRepository
 	pricingService *PricingService
 	billingService *BillingService
 	resolver       *ModelPricingResolver
@@ -78,6 +84,7 @@ type ModelPlazaService struct {
 func NewModelPlazaService(
 	channelRepo ChannelRepository,
 	groupRepo GroupRepository,
+	accountRepo AccountRepository,
 	pricingService *PricingService,
 	billingService *BillingService,
 	resolver *ModelPricingResolver,
@@ -85,18 +92,19 @@ func NewModelPlazaService(
 	return &ModelPlazaService{
 		channelRepo:    channelRepo,
 		groupRepo:      groupRepo,
+		accountRepo:    accountRepo,
 		pricingService: pricingService,
 		billingService: billingService,
 		resolver:       resolver,
 	}
 }
 
-// ListGroups 返回模型广场数据：每个活跃分组附带其可用模型与定价。
+// ListGroups 返回模型广场数据：每个活跃分组附带其实际可调用的模型与定价。
 //
-// 模型枚举口径与 ListAvailable 一致（Active 渠道、SupportedModels ∪ 全局定价回落、
-// 平台隔离），仅把顶层从渠道换成分组：
-//   - 渠道按 lower(name) 排序后遍历，保证同名模型去重结果确定；
-//   - 同分组同名模型「先见者胜」，仅当已存条目无定价而新条目有定价时升级替换；
+//   - 渠道按 lower(name) 排序后遍历，保证同名模型去重与定价优先级确定；
+//   - 注入 accountRepo 时，仅保留分组内至少一个持久可调度账号能服务的模型，并补充
+//     账号显式 model_mapping / account_groups.allowed_models 中未单独列在渠道定价表里的模型；
+//     同时遵守渠道 RestrictModels 与分组 ModelAllowlist；
 //   - token 模型的单价与阶梯按实收口径合成（见 ResolveContextPricingSchedule），
 //     图片计费模型的档位价按实收口径合成（见 plazaImageDisplayPricing）；
 //   - 每个模型附带官方参考价（查不到为 nil）；
@@ -150,8 +158,10 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		platform string
 		name     string
 	}
-	// modelIdx[groupID][platform+modelName] = index into byGroup[groupID].Models
-	modelIdx := make(map[int64]map[modelKey]int, len(groups))
+	// channelModelsByGroup[groupID] 收集绑定到该分组的所有活跃渠道提供的模型及定价。
+	channelModelsByGroup := make(map[int64][]PlazaModel, len(groups))
+	channelModelIdx := make(map[int64]map[modelKey]int, len(groups))
+	boundChannelsByGroup := make(map[int64][]*Channel, len(groups))
 	for i := range channels {
 		ch := &channels[i]
 		if ch.Status != StatusActive {
@@ -166,11 +176,13 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 			if !ok {
 				continue
 			}
-			idx := modelIdx[gid]
+			boundChannelsByGroup[gid] = append(boundChannelsByGroup[gid], ch)
+			idx := channelModelIdx[gid]
 			if idx == nil {
 				idx = make(map[modelKey]int, len(supported))
-				modelIdx[gid] = idx
+				channelModelIdx[gid] = idx
 			}
+			list := channelModelsByGroup[gid]
 			for j := range supported {
 				m := supported[j]
 				if pg.Platform == PlatformComposite {
@@ -180,21 +192,22 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 				} else if m.Platform != pg.Platform {
 					continue
 				}
-				key := modelKey{platform: m.Platform, name: m.Name}
+				key := modelKey{platform: m.Platform, name: strings.ToLower(m.Name)}
 				if at, seen := idx[key]; seen {
 					// 先见者胜；仅当已存条目无定价而新条目有定价时升级。
-					if pg.Models[at].Pricing == nil && m.Pricing != nil {
-						pg.Models[at].Pricing = m.Pricing
+					if list[at].Pricing == nil && m.Pricing != nil {
+						list[at].Pricing = m.Pricing
 					}
 					continue
 				}
-				idx[key] = len(pg.Models)
-				pg.Models = append(pg.Models, PlazaModel{
+				idx[key] = len(list)
+				list = append(list, PlazaModel{
 					Name:     m.Name,
 					Platform: m.Platform,
 					Pricing:  m.Pricing,
 				})
 			}
+			channelModelsByGroup[gid] = list
 		}
 	}
 
@@ -202,20 +215,30 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 	out := make([]PlazaGroup, 0, len(order))
 	for _, gid := range order {
 		pg := byGroup[gid]
-		if len(pg.Models) == 0 {
+		g := groupEnt[gid]
+		var models []PlazaModel
+		if s.accountRepo != nil {
+			models, err = s.resolveGroupInvocableModels(ctx, g, channelModelsByGroup[gid], boundChannelsByGroup[gid])
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			models = filterModelsByGroupAllowlist(g, channelModelsByGroup[gid])
+		}
+		if len(models) == 0 {
 			continue
 		}
-		sort.SliceStable(pg.Models, func(i, j int) bool {
-			if pg.Models[i].Name != pg.Models[j].Name {
-				return pg.Models[i].Name < pg.Models[j].Name
+		sort.SliceStable(models, func(i, j int) bool {
+			if models[i].Name != models[j].Name {
+				return models[i].Name < models[j].Name
 			}
-			return pg.Models[i].Platform < pg.Models[j].Platform
+			return models[i].Platform < models[j].Platform
 		})
-		g := groupEnt[gid]
-		for j := range pg.Models {
-			s.fillDisplayPricing(ctx, &pg.Models[j], g)
-			pg.Models[j].OfficialPricing = s.lookupOfficialPricing(ctx, pg.Models[j].Name, officialMemo)
+		for j := range models {
+			s.fillDisplayPricing(ctx, &models[j], g)
+			models[j].OfficialPricing = s.lookupOfficialPricing(ctx, models[j].Name, officialMemo)
 		}
+		pg.Models = models
 		out = append(out, *pg)
 	}
 
@@ -226,6 +249,409 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+// resolveGroupInvocableModels 根据分组内持久可调度账号、渠道限制与分组白名单，
+// 计算该分组实际可调用的模型列表。
+func (s *ModelPlazaService) resolveGroupInvocableModels(
+	ctx context.Context,
+	g *Group,
+	channelModels []PlazaModel,
+	boundChannels []*Channel,
+) ([]PlazaModel, error) {
+	queryPlatforms := plazaAccountQueryPlatforms(g.Platform)
+	if len(queryPlatforms) == 0 {
+		return nil, nil
+	}
+
+	gid := g.ID
+	rawAccounts, err := s.accountRepo.ListModelAvailabilityCandidates(ctx, &gid, queryPlatforms, false)
+	if err != nil {
+		return nil, fmt.Errorf("list model availability candidates for group %d: %w", g.ID, err)
+	}
+
+	accountsByPlatform := groupEligiblePlazaAccounts(g.Platform, rawAccounts)
+	if len(accountsByPlatform) == 0 {
+		return nil, nil
+	}
+
+	channelByPlatform := make(map[string][]PlazaModel)
+	for _, cm := range channelModels {
+		channelByPlatform[cm.Platform] = append(channelByPlatform[cm.Platform], cm)
+	}
+
+	type modelKey struct {
+		platform string
+		name     string
+	}
+	seen := make(map[modelKey]struct{})
+	result := make([]PlazaModel, 0)
+
+	addModel := func(m PlazaModel) {
+		name := strings.TrimSpace(m.Name)
+		if name == "" || strings.Contains(name, "*") {
+			return
+		}
+		m.Name = name
+		if isRestrictedByBoundChannels(boundChannels, m.Platform, m.Name) {
+			return
+		}
+		if g.ModelAllowlistEnabled() && !g.ModelAllowlist.Allows(m.Name) {
+			return
+		}
+		key := modelKey{platform: m.Platform, name: strings.ToLower(m.Name)}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		result = append(result, m)
+	}
+
+	// 按平台名排序以保证处理顺序确定。
+	platforms := make([]string, 0, len(accountsByPlatform))
+	for p := range accountsByPlatform {
+		platforms = append(platforms, p)
+	}
+	sort.Strings(platforms)
+
+	for _, targetPlatform := range platforms {
+		platformAccounts := accountsByPlatform[targetPlatform]
+		chModels := channelByPlatform[targetPlatform]
+
+		// 1. 先保留渠道模型中被至少一个可调度账号支持的条目（保留渠道定价与规范大小写）。
+		for _, cm := range chModels {
+			if anyPlazaAccountSupportsModel(platformAccounts, targetPlatform, g.ID, cm.Name) {
+				addModel(cm)
+			}
+		}
+
+		// 2. 补充账号显式配置（model_mapping / account_groups.allowed_models）中未在
+		//    渠道支持列表中单独列出的具体模型名，避免可用模型漏展。
+		for i := range platformAccounts {
+			acc := &platformAccounts[i]
+			if targetPlatform == PlatformOpenAI && acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled() {
+				continue
+			}
+			mapping := acc.GetModelMapping()
+			if len(mapping) > 0 {
+				mappingKeys := make([]string, 0, len(mapping))
+				for rawName := range mapping {
+					mappingKeys = append(mappingKeys, rawName)
+				}
+				sort.Strings(mappingKeys)
+				for _, rawName := range mappingKeys {
+					name := strings.TrimSpace(rawName)
+					if name == "" || strings.Contains(name, "*") {
+						continue
+					}
+					if !isPlazaModelSupportedByAccount(acc, targetPlatform, g.ID, name) {
+						continue
+					}
+					key := modelKey{platform: targetPlatform, name: strings.ToLower(name)}
+					if _, ok := seen[key]; ok {
+						continue
+					}
+					addModel(PlazaModel{
+						Name:     name,
+						Platform: targetPlatform,
+						Pricing:  s.lookupModelInitialPricing(boundChannels, targetPlatform, name),
+					})
+				}
+			}
+			for _, name := range groupAllowedConcreteModels(acc, &gid) {
+				name = strings.TrimSpace(name)
+				if name == "" || strings.Contains(name, "*") {
+					continue
+				}
+				if !isPlazaModelSupportedByAccount(acc, targetPlatform, g.ID, name) {
+					continue
+				}
+				key := modelKey{platform: targetPlatform, name: strings.ToLower(name)}
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				addModel(PlazaModel{
+					Name:     name,
+					Platform: targetPlatform,
+					Pricing:  s.lookupModelInitialPricing(boundChannels, targetPlatform, name),
+				})
+			}
+		}
+
+		// 3. 若该分组未绑定包含此平台模型的渠道，但存在无映射限制（或通配映射）的可调度账号，
+		//    回落到平台默认模型列表并按账号支持度过滤，避免无渠道分组为空白。
+		if len(chModels) == 0 && !IsMultiProtocolAPIKeyProvider(targetPlatform) &&
+			hasBroadModelAccount(platformAccounts, targetPlatform, g.ID) {
+			for _, name := range defaultModelsListCandidateIDs(targetPlatform) {
+				if !anyPlazaAccountSupportsModel(platformAccounts, targetPlatform, g.ID, name) {
+					continue
+				}
+				key := modelKey{platform: targetPlatform, name: strings.ToLower(name)}
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				addModel(PlazaModel{
+					Name:     name,
+					Platform: targetPlatform,
+					Pricing:  s.lookupModelInitialPricing(boundChannels, targetPlatform, name),
+				})
+			}
+		}
+	}
+
+	return result, nil
+}
+
+func plazaAccountQueryPlatforms(groupPlatform string) []string {
+	groupPlatform = strings.TrimSpace(groupPlatform)
+	if groupPlatform == "" {
+		return nil
+	}
+	if groupPlatform == PlatformComposite {
+		return domain.ConcretePlatformIDs()
+	}
+	if groupPlatform == PlatformAnthropic || groupPlatform == PlatformGemini {
+		return []string{groupPlatform, PlatformAntigravity}
+	}
+	return []string{groupPlatform}
+}
+
+func groupEligiblePlazaAccounts(groupPlatform string, accounts []Account) map[string][]Account {
+	out := make(map[string][]Account)
+	if groupPlatform == PlatformComposite {
+		for i := range accounts {
+			acc := accounts[i]
+			if !isConcreteRequestPlatform(acc.Platform) {
+				continue
+			}
+			out[acc.Platform] = append(out[acc.Platform], acc)
+		}
+		return out
+	}
+
+	useMixed := groupPlatform == PlatformAnthropic || groupPlatform == PlatformGemini
+	for i := range accounts {
+		acc := accounts[i]
+		if acc.Platform == groupPlatform {
+			out[groupPlatform] = append(out[groupPlatform], acc)
+			continue
+		}
+		if useMixed && acc.Platform == PlatformAntigravity && acc.IsMixedSchedulingEnabled() {
+			out[groupPlatform] = append(out[groupPlatform], acc)
+		}
+	}
+	return out
+}
+
+func anyPlazaAccountSupportsModel(accounts []Account, targetPlatform string, groupID int64, model string) bool {
+	for i := range accounts {
+		if isPlazaModelSupportedByAccount(&accounts[i], targetPlatform, groupID, model) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPlazaModelSupportedByAccount(account *Account, targetPlatform string, groupID int64, model string) bool {
+	if account == nil {
+		return false
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return false
+	}
+	if account.Platform == PlatformAntigravity && targetPlatform != PlatformAntigravity {
+		switch targetPlatform {
+		case PlatformGemini:
+			if !isAntigravityGeminiModel(model) {
+				return false
+			}
+		case PlatformAnthropic:
+			if !strings.HasPrefix(strings.ToLower(model), "claude-") {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	gid := groupID
+	if !account.IsModelAllowedInGroup(&gid, model) {
+		return false
+	}
+	if account.Platform == PlatformAntigravity {
+		return mapAntigravityModel(account, model) != ""
+	}
+	if account.IsBedrock() {
+		_, ok := ResolveBedrockModelID(account, model)
+		return ok
+	}
+	if account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled() {
+		if account.IsOpenAIOAuthLike() && !isOpenAIOAuthServableModel(model) {
+			return false
+		}
+		return true
+	}
+	checkModel := model
+	if account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
+		if account.Type == AccountTypeServiceAccount {
+			checkModel = normalizeVertexAnthropicModelID(claude.NormalizeModelID(checkModel))
+		} else {
+			checkModel = claude.NormalizeModelID(checkModel)
+		}
+	}
+	return account.IsModelSupported(checkModel)
+}
+
+func hasBroadModelAccount(accounts []Account, targetPlatform string, groupID int64) bool {
+	for i := range accounts {
+		acc := &accounts[i]
+		if targetPlatform == PlatformOpenAI && acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled() {
+			return true
+		}
+		mapping := acc.GetModelMapping()
+		if len(mapping) == 0 {
+			allowed := acc.GroupAllowedModels(groupID)
+			if len(allowed) == 0 {
+				return true
+			}
+			for _, pattern := range allowed {
+				if strings.Contains(pattern, "*") {
+					return true
+				}
+			}
+			continue
+		}
+		for pattern := range mapping {
+			if strings.Contains(pattern, "*") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func filterModelsByGroupAllowlist(g *Group, models []PlazaModel) []PlazaModel {
+	if g == nil || !g.ModelAllowlistEnabled() || len(models) == 0 {
+		return models
+	}
+	filtered := make([]PlazaModel, 0, len(models))
+	for _, m := range models {
+		if g.ModelAllowlist.Allows(m.Name) {
+			filtered = append(filtered, m)
+		}
+	}
+	return filtered
+}
+
+func isRestrictedByBoundChannels(boundChannels []*Channel, platform, model string) bool {
+	for _, ch := range boundChannels {
+		if ch == nil || !ch.RestrictModels {
+			continue
+		}
+		lookupModel := model
+		if ch.BillingModelSource == "" || ch.BillingModelSource == BillingModelSourceChannelMapped {
+			if mapped, ok := matchChannelPlatformMapping(ch, platform, model); ok && mapped != "" {
+				lookupModel = mapped
+			}
+		}
+		if findChannelPricingForPlatform(ch, platform, lookupModel) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *ModelPlazaService) lookupModelInitialPricing(boundChannels []*Channel, platform, model string) *ChannelModelPricing {
+	var pricing *ChannelModelPricing
+	for _, ch := range boundChannels {
+		lookupKey := model
+		if mapped, ok := matchChannelPlatformMapping(ch, platform, model); ok && mapped != "" {
+			if _, targetWild := splitWildcardSuffix(mapped); !targetWild {
+				lookupKey = mapped
+			}
+		}
+		if p := findChannelPricingForPlatform(ch, platform, lookupKey); p != nil {
+			pricing = p
+			break
+		}
+		if lookupKey != model {
+			if p := findChannelPricingForPlatform(ch, platform, model); p != nil {
+				pricing = p
+				break
+			}
+		}
+	}
+	if s.pricingService != nil && pricingNeedsFallback(pricing) {
+		if lp := s.pricingService.GetModelPricing(model); lp != nil {
+			pricing = synthesizePricingFromLiteLLM(lp, pricing)
+		}
+	}
+	return pricing
+}
+
+func matchChannelPlatformMapping(ch *Channel, platform, model string) (string, bool) {
+	if ch == nil || len(ch.ModelMapping) == 0 {
+		return "", false
+	}
+	mapping := ch.ModelMapping[platform]
+	if len(mapping) == 0 {
+		return "", false
+	}
+	modelLower := strings.ToLower(model)
+	var bestPrefix string
+	var bestTarget string
+	for src, target := range mapping {
+		srcLower := strings.ToLower(src)
+		if srcLower == modelLower {
+			return target, true
+		}
+		if prefix, isWild := splitWildcardSuffix(srcLower); isWild && strings.HasPrefix(modelLower, prefix) {
+			if len(prefix) > len(bestPrefix) || (len(prefix) == len(bestPrefix) && bestTarget == "") {
+				bestPrefix = prefix
+				bestTarget = target
+			}
+		}
+	}
+	if bestTarget != "" {
+		return bestTarget, true
+	}
+	return "", false
+}
+
+func findChannelPricingForPlatform(ch *Channel, platform, model string) *ChannelModelPricing {
+	if ch == nil || len(ch.ModelPricing) == 0 {
+		return nil
+	}
+	modelLower := strings.ToLower(strings.TrimSpace(model))
+	if modelLower == "" {
+		return nil
+	}
+	var wildcardMatch *ChannelModelPricing
+	wildcardLen := -1
+	for i := range ch.ModelPricing {
+		entry := &ch.ModelPricing[i]
+		if entry.Platform != "" && entry.Platform != platform {
+			continue
+		}
+		for _, pattern := range entry.Models {
+			patternLower := strings.ToLower(strings.TrimSpace(pattern))
+			if patternLower == "" {
+				continue
+			}
+			if patternLower == modelLower {
+				cp := entry.Clone()
+				return &cp
+			}
+			if prefix, isWild := splitWildcardSuffix(patternLower); isWild && strings.HasPrefix(modelLower, prefix) {
+				if len(prefix) > wildcardLen {
+					wildcardLen = len(prefix)
+					cp := entry.Clone()
+					wildcardMatch = &cp
+				}
+			}
+		}
+	}
+	return wildcardMatch
 }
 
 // fillDisplayPricing 把模型的展示定价换成实收口径：
