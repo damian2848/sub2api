@@ -109,7 +109,7 @@ func TestGeminiForwardAsResponses_PoolModeNonStreamPassthroughAndUsage(t *testin
 	reqBody := `{"model":"gemini-2.5-pro","instructions":"be concise","input":[{"role":"user","content":"ping"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}],"tool_choice":"auto","reasoning":{"effort":"high"},"stream":false}`
 	c, rec := newGinResponsesContext("/v1/responses", reqBody, 88, nil)
 
-	res, err := svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(reqBody), "sess-seed-1", nil)
+	res, err := svc.ForwardAsResponses(WithGeminiCompatSessionHash(c.Request.Context(), "sess-seed-1"), c, account, []byte(reqBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
 
@@ -183,7 +183,7 @@ func TestGeminiForwardAsResponses_PoolModeStreamPassthroughKeepaliveAndDoneVaria
 				"X-Session-ID": "client-explicit-session-99",
 			})
 
-			res, err := svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(reqBody), "fallback-hash", nil)
+			res, err := svc.ForwardAsResponses(WithGeminiCompatSessionHash(c.Request.Context(), "fallback-hash"), c, account, []byte(reqBody))
 			require.NoError(t, err)
 			require.NotNil(t, res)
 
@@ -250,7 +250,7 @@ func TestGeminiForwardAsResponses_PoolModeStreamClientDisconnectBillsUsage(t *te
 	c, _ := newGinResponsesContext("/v1/responses", reqBody, 10, nil)
 	c.Writer = &failingFlushResponseWriter{ResponseWriter: c.Writer, failAfterWrites: 1}
 
-	res, err := svc.ForwardAsResponses(c.Request.Context(), c, account, []byte(reqBody), "sess-1", nil)
+	res, err := svc.ForwardAsResponses(WithGeminiCompatSessionHash(c.Request.Context(), "sess-1"), c, account, []byte(reqBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.True(t, res.ClientDisconnect)
@@ -288,7 +288,7 @@ func TestGeminiForwardAsResponses_NonPoolAccountConvertsViaGeminiV1Beta(t *testi
 	reqBody := `{"model":"gemini-2.5-flash","input":"hello","stream":false}`
 	c, rec := newGinResponsesContext("/v1/responses", reqBody, 11, nil)
 
-	res, err := svc.ForwardAsResponses(c.Request.Context(), c, nonPoolAccount, []byte(reqBody), "sess-nonpool", nil)
+	res, err := svc.ForwardAsResponses(WithGeminiCompatSessionHash(c.Request.Context(), "sess-nonpool"), c, nonPoolAccount, []byte(reqBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
 
@@ -320,7 +320,7 @@ func TestGeminiForwardAsResponses_NonPoolAccountConvertsViaGeminiV1Beta(t *testi
 	streamSvc := &GeminiMessagesCompatService{httpUpstream: streamUpstream, cfg: &config.Config{}}
 	streamReq := `{"model":"gemini-2.5-flash","input":"hello","stream":true}`
 	sc, srec := newGinResponsesContext("/v1/responses", streamReq, 11, nil)
-	sres, serr := streamSvc.ForwardAsResponses(sc.Request.Context(), sc, nonPoolAccount, []byte(streamReq), "sess-nonpool-stream", nil)
+	sres, serr := streamSvc.ForwardAsResponses(WithGeminiCompatSessionHash(sc.Request.Context(), "sess-nonpool-stream"), sc, nonPoolAccount, []byte(streamReq))
 	require.NoError(t, serr)
 	require.NotNil(t, sres)
 	require.Contains(t, streamUpstream.requests[0].URL.Path, "/v1beta/models/gemini-2.5-flash:streamGenerateContent")
@@ -349,7 +349,7 @@ func TestGeminiForwardAsResponses_PoolModeRetryableStatusReturnsFailoverError(t 
 	acc.Credentials["pool_mode_retry_status_codes"] = []any{float64(503)}
 
 	c, rec := newGinResponsesContext("/v1/responses", `{"model":"gemini-2.5-pro","input":"hi"}`, 1, nil)
-	res, err := svc.ForwardAsResponses(c.Request.Context(), c, acc, []byte(`{"model":"gemini-2.5-pro","input":"hi"}`), "sess-1", nil)
+	res, err := svc.ForwardAsResponses(WithGeminiCompatSessionHash(c.Request.Context(), "sess-1"), c, acc, []byte(`{"model":"gemini-2.5-pro","input":"hi"}`))
 	require.Nil(t, res)
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)

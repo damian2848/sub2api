@@ -357,6 +357,25 @@ func (s *ModelPlazaService) resolveGroupInvocableModels(
 						Pricing:  s.lookupModelInitialPricing(boundChannels, targetPlatform, name),
 					})
 				}
+			} else if acc.IsOllamaCloud() {
+				for _, rawName := range ollamaCloudOutboundModelNames(acc) {
+					name := strings.TrimSpace(rawName)
+					if name == "" || strings.Contains(name, "*") {
+						continue
+					}
+					if !isPlazaModelSupportedByAccount(acc, targetPlatform, g.ID, name) {
+						continue
+					}
+					key := modelKey{platform: targetPlatform, name: strings.ToLower(name)}
+					if _, ok := seen[key]; ok {
+						continue
+					}
+					addModel(PlazaModel{
+						Name:     name,
+						Platform: targetPlatform,
+						Pricing:  s.lookupModelInitialPricing(boundChannels, targetPlatform, name),
+					})
+				}
 			}
 			for _, name := range groupAllowedConcreteModels(acc, &gid) {
 				name = strings.TrimSpace(name)
@@ -510,6 +529,9 @@ func hasBroadModelAccount(accounts []Account, targetPlatform string, groupID int
 		}
 		mapping := acc.GetModelMapping()
 		if len(mapping) == 0 {
+			if acc.IsOllamaCloud() {
+				continue
+			}
 			allowed := acc.GroupAllowedModels(groupID)
 			if len(allowed) == 0 {
 				return true

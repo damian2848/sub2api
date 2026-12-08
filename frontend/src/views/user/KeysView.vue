@@ -1091,14 +1091,33 @@
       @close="closeUseKeyModal"
     />
 
-    <!-- CC-Switch Target App Selection Dialog -->
+    <!-- CC-Switch Target App / Codex Transport Selection Dialog -->
     <BaseDialog
-      :show="showCcsClientSelect"
-      :title="t('keys.ccsClientSelect.title')"
-      width="wide"
+      :show="pendingCcsRow !== null"
+      :title="t(selectingCodexTransport ? 'keys.ccsClientSelect.transportTitle' : 'keys.ccsClientSelect.title')"
+      :width="selectingCodexTransport ? 'narrow' : 'wide'"
       @close="closeCcsClientSelect"
     >
-      <div class="space-y-5">
+      <div v-if="selectingCodexTransport" class="space-y-4">
+        <div class="grid grid-cols-2 gap-3">
+          <button
+            v-for="option in ccsCodexTransportOptions"
+            :key="option.clientType"
+            type="button"
+            @click="handleCcsCodexTransportSelect(option.clientType)"
+            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+          >
+            <Icon :name="option.icon" size="xl" class="text-gray-600 dark:text-gray-400" />
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              t(`keys.ccsClientSelect.${option.label}`)
+            }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{
+              t(`keys.ccsClientSelect.${option.label}Desc`)
+            }}</span>
+          </button>
+        </div>
+      </div>
+      <div v-else class="space-y-5">
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ t('keys.ccsClientSelect.description') }}
         </p>
@@ -1153,7 +1172,15 @@
         </div>
       </div>
       <template #footer>
-        <div class="flex justify-end">
+        <div class="flex justify-end gap-2">
+          <button
+            v-if="selectingCodexTransport"
+            type="button"
+            @click="selectingCodexTransport = false"
+            class="btn btn-secondary"
+          >
+            {{ t('common.back') }}
+          </button>
           <button @click="closeCcsClientSelect" class="btn btn-secondary">
             {{ t('common.cancel') }}
           </button>
@@ -1270,7 +1297,8 @@ import {
   CC_SWITCH_USAGE_SCRIPT,
   buildCcSwitchImportDeeplink,
   getDefaultCcSwitchApp,
-  type CcSwitchAppId
+  type CcSwitchAppId,
+  type CcSwitchClientType
 } from '@/utils/ccswitchImport'
 
 // Helper to format date for datetime-local input
@@ -1439,9 +1467,13 @@ const showDeleteDialog = ref(false)
 const showResetQuotaDialog = ref(false)
 const showResetRateLimitDialog = ref(false)
 const showUseKeyModal = ref(false)
-const showCcsClientSelect = ref(false)
 const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
+const selectingCodexTransport = ref(false)
+const ccsCodexTransportOptions = [
+  { clientType: 'codex-http', icon: 'terminal', label: 'codexHttp' },
+  { clientType: 'codex-websocket', icon: 'terminal', label: 'codexWebSocket' }
+] as const
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
@@ -2068,10 +2100,10 @@ const recommendedCcsApp = computed<CcSwitchAppId>(() =>
 
 const importToCcswitch = (row: ApiKey) => {
   pendingCcsRow.value = row
-  showCcsClientSelect.value = true
+  selectingCodexTransport.value = false
 }
 
-const executeCcsImport = (row: ApiKey, app: CcSwitchAppId) => {
+const executeCcsImport = (row: ApiKey, app: CcSwitchAppId, clientType?: CcSwitchClientType) => {
   const baseUrl = publicSettings.value?.api_base_url || window.location.origin
   const platform = row.group?.platform || 'anthropic'
 
@@ -2081,6 +2113,7 @@ const executeCcsImport = (row: ApiKey, app: CcSwitchAppId) => {
     baseUrl,
     platform,
     app,
+    clientType,
     providerName,
     apiKey: row.key,
     usageScript
@@ -2102,15 +2135,23 @@ const executeCcsImport = (row: ApiKey, app: CcSwitchAppId) => {
 }
 
 const handleCcsClientSelect = (app: CcSwitchAppId) => {
-  if (pendingCcsRow.value) {
-    executeCcsImport(pendingCcsRow.value, app)
+  if (app === 'codex') {
+    selectingCodexTransport.value = true
+    return
   }
-  showCcsClientSelect.value = false
-  pendingCcsRow.value = null
+  const row = pendingCcsRow.value
+  closeCcsClientSelect()
+  if (row) executeCcsImport(row, app)
+}
+
+const handleCcsCodexTransportSelect = (clientType: 'codex-http' | 'codex-websocket') => {
+  const row = pendingCcsRow.value
+  closeCcsClientSelect()
+  if (row) executeCcsImport(row, 'codex', clientType)
 }
 
 const closeCcsClientSelect = () => {
-  showCcsClientSelect.value = false
+  selectingCodexTransport.value = false
   pendingCcsRow.value = null
 }
 

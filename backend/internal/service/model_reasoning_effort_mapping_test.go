@@ -379,7 +379,7 @@ func TestGeminiForwardAsResponses_MapsBareModelByReasoningEffort(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		c.Request = req
 
-		result, err := svc.ForwardAsResponses(context.Background(), c, account, body, "", nil)
+		result, err := svc.ForwardAsResponses(context.Background(), c, account, body)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Len(t, upstream.bodies, 1)
@@ -424,7 +424,7 @@ func TestGeminiForwardAsResponses_MapsBareModelByReasoningEffort(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		c.Request = req
 
-		result, err := svc.ForwardAsResponses(context.Background(), c, account, body, "", nil)
+		result, err := svc.ForwardAsResponses(context.Background(), c, account, body)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Len(t, upstream.requests, 1)
