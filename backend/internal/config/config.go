@@ -1201,6 +1201,8 @@ type GatewayConfig struct {
 
 	// Let the upstream decide whether to stream thought summaries on Antigravity Gemini compatibility requests.
 	AntigravityGeminiOmitIncludeThoughts bool `mapstructure:"antigravity_gemini_omit_include_thoughts"`
+	// Antigravity v1internal requestType 发送策略："omit"（默认，省略 requestType 规避 4x 扣费）或 "agent"
+	AntigravityRequestTypeMode string `mapstructure:"antigravity_request_type_mode"`
 	// Antigravity 429 fallback 限流时间（分钟），解析重置时间失败时使用
 	AntigravityFallbackCooldownMinutes int `mapstructure:"antigravity_fallback_cooldown_minutes"`
 
@@ -2632,6 +2634,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.image_concurrency.wait_timeout_seconds", 30)
 	viper.SetDefault("gateway.image_concurrency.max_waiting_requests", 100)
 	viper.SetDefault("gateway.antigravity_gemini_omit_include_thoughts", false)
+	viper.SetDefault("gateway.antigravity_request_type_mode", "omit")
 	viper.SetDefault("gateway.antigravity_fallback_cooldown_minutes", 1)
 	viper.SetDefault("gateway.antigravity_extra_retries", 10)
 	viper.SetDefault("gateway.max_body_size", int64(256*1024*1024))

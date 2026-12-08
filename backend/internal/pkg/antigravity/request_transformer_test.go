@@ -577,12 +577,22 @@ func TestTransformClaudeToGeminiWithOptions_PreservesWebSearchAlongsideFunctions
 	require.NoError(t, json.Unmarshal(body, &req))
 	// Antigravity v1internal cannot mix googleSearch with functionDeclarations
 	// (#6464). Prefer client tools so Codex-style sessions keep working.
-	require.Equal(t, "agent", req.RequestType)
+	// Default RequestTypeModeOmit omits requestType to avoid 4x quota billing (#4160).
+	require.Empty(t, req.RequestType)
+	require.NotContains(t, string(body), `"requestType"`)
 	require.Equal(t, "claude-sonnet-4-6", req.Model)
 	require.Len(t, req.Request.Tools, 1)
 	require.Len(t, req.Request.Tools[0].FunctionDeclarations, 1)
 	require.Equal(t, "get_weather", req.Request.Tools[0].FunctionDeclarations[0].Name)
 	require.Nil(t, req.Request.Tools[0].GoogleSearch)
+
+	agentOpts := DefaultTransformOptions()
+	agentOpts.RequestTypeMode = RequestTypeModeAgent
+	agentBody, err := TransformClaudeToGeminiWithOptions(claudeReq, "project-1", "claude-sonnet-4-6", agentOpts)
+	require.NoError(t, err)
+	var agentReq V1InternalRequest
+	require.NoError(t, json.Unmarshal(agentBody, &agentReq))
+	require.Equal(t, "agent", agentReq.RequestType)
 }
 
 func TestGeminiToolConfig_DropsBuiltinsWhenClientFunctionsPresent(t *testing.T) {
@@ -618,7 +628,8 @@ func TestGeminiToolConfig_DropsBuiltinsWhenClientFunctionsPresent(t *testing.T) 
 	t.Run("mixed builtin and function tools keep only client functions", func(t *testing.T) {
 		req, raw := transform(t, []ClaudeTool{functionTool, webSearchTool}, "claude-sonnet-4-6")
 
-		require.Equal(t, "agent", req.RequestType)
+		require.Empty(t, req.RequestType)
+		require.NotContains(t, raw, `"requestType"`)
 		require.Equal(t, "claude-sonnet-4-6", req.Model)
 		require.Len(t, req.Request.Tools, 1)
 		require.Len(t, req.Request.Tools[0].FunctionDeclarations, 1)

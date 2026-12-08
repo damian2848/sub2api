@@ -259,6 +259,8 @@ func TestTierIDToPlanType(t *testing.T) {
 		want   string
 	}{
 		{"free-tier", "Free"},
+		{"g1-plus-tier", "Plus"},
+		{"g1-plus-monthly-tier", "Plus"},
 		{"g1-pro-tier", "Pro"},
 		{"g1-ultra-tier", "Ultra"},
 		{"g1-ultra-lite-tier", "Ultra"},
@@ -273,6 +275,19 @@ func TestTierIDToPlanType(t *testing.T) {
 				t.Errorf("TierIDToPlanType(%q) = %q, want %q", tt.tierID, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestIsPaidPlanType(t *testing.T) {
+	for _, paid := range []string{"Plus", "plus", "g1-plus-tier", "g1-plus-annual-tier", "Pro", "g1-pro-tier", "G1-Pro-Plus-Tier", "Ultra", "g1-ultra-tier"} {
+		if !IsPaidPlanType(paid) {
+			t.Errorf("IsPaidPlanType(%q) = false, want true", paid)
+		}
+	}
+	for _, unpaid := range []string{"", "Free", "free-tier", "unknown-tier"} {
+		if IsPaidPlanType(unpaid) {
+			t.Errorf("IsPaidPlanType(%q) = true, want false", unpaid)
+		}
 	}
 }
 
@@ -1900,7 +1915,7 @@ func TestClient_FetchAvailableModels_404Fallback_RealCall(t *testing.T) {
 func TestClient_HubUserAgentAndIDEVersionUseContextOverride(t *testing.T) {
 	withTestUserAgentVersionResolver(t)
 	ctx := context.WithValue(context.Background(), userAgentVersionTestContextKey{}, "3.4.5")
-	const expectedUserAgent = "antigravity/hub/3.4.5 windows/amd64"
+	const expectedUserAgent = "antigravity/hub/3.4.5 (aidev_client; os_type=windows; arch=amd64; cl=1035709027)"
 	for _, action := range []string{"generateContent", "streamGenerateContent"} {
 		req, err := NewAPIRequestWithURL(ctx, "https://upstream.example", action, "test-token", []byte(`{}`))
 		if err != nil {

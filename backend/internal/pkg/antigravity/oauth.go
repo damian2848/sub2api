@@ -33,8 +33,13 @@ const (
 	// AntigravityUserAgentVersionEnv 是 Antigravity User-Agent 版本号的环境变量名。
 	AntigravityUserAgentVersionEnv = "ANTIGRAVITY_USER_AGENT_VERSION"
 
-	// DefaultUserAgentVersion 是未通过环境变量或后台设置覆盖时使用的默认版本号。
-	DefaultUserAgentVersion = "2.23.0"
+	// AntigravityUserAgentCLEnv 是 Antigravity User-Agent Piper CL 变更集编号的环境变量名。
+	AntigravityUserAgentCLEnv = "ANTIGRAVITY_USER_AGENT_CL"
+
+	// DefaultUserAgentVersion 与 DefaultUserAgentCL 必须成对来自真实官方客户端构建，避免被上游 WAF 识别异常指纹。
+	// 2.38.0 <-> 1035709027 提取自官方 Antigravity Hub language_server 二进制。
+	DefaultUserAgentVersion = "2.38.0"
+	DefaultUserAgentCL      = "1035709027"
 
 	// 固定的 redirect_uri（用户需手动复制 code）
 	RedirectURI = "http://localhost:8085/callback"
@@ -57,14 +62,27 @@ const (
 	antigravityDailyBaseURL = "https://daily-cloudcode-pa.googleapis.com"
 )
 
-var userAgentVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+var (
+	userAgentVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	userAgentCLPattern      = regexp.MustCompile(`^\d{8,12}$`)
+
+	// knownHubVersionCLs 记录已从官方客户端校验过的 Hub 版本与 Piper CL 成对映射。
+	knownHubVersionCLs = map[string]string{
+		"2.38.0": "1035709027",
+		"2.34.0": "1026637980",
+		"2.33.0": "1023160026",
+		"2.32.1": "1021296516",
+	}
+)
 
 // UserAgentVersionResolver 提供运行时 User-Agent 版本号覆盖能力。
 type UserAgentVersionResolver func(ctx context.Context) string
 
 var (
 	// defaultUserAgentVersion 可通过环境变量 ANTIGRAVITY_USER_AGENT_VERSION 配置。
-	defaultUserAgentVersion  = DefaultUserAgentVersion
+	defaultUserAgentVersion = DefaultUserAgentVersion
+	// envUserAgentCL 可通过环境变量 ANTIGRAVITY_USER_AGENT_CL 配置。
+	envUserAgentCL           = ""
 	userAgentVersionMu       sync.RWMutex
 	userAgentVersionResolver UserAgentVersionResolver
 )
@@ -76,6 +94,9 @@ func init() {
 	// 从环境变量读取版本号，未设置则使用默认值
 	if version := NormalizeUserAgentVersion(os.Getenv(AntigravityUserAgentVersionEnv)); version != "" {
 		defaultUserAgentVersion = version
+	}
+	if cl := NormalizeUserAgentCL(os.Getenv(AntigravityUserAgentCLEnv)); cl != "" {
+		envUserAgentCL = cl
 	}
 	// 从环境变量读取 client_secret，未设置则使用默认值
 	if secret := os.Getenv(AntigravityOAuthClientSecretEnv); secret != "" {
@@ -90,6 +111,33 @@ func NormalizeUserAgentVersion(version string) string {
 		return ""
 	}
 	return version
+}
+
+// NormalizeUserAgentCL 校验并归一化 Antigravity Piper CL（8~12 位纯数字）。
+func NormalizeUserAgentCL(cl string) string {
+	cl = strings.TrimSpace(cl)
+	if cl == "" || !userAgentCLPattern.MatchString(cl) {
+		return ""
+	}
+	return cl
+}
+
+// ResolveUserAgentCL 返回与指定 Hub 版本配对的 Piper CL。
+func ResolveUserAgentCL(version string) string {
+	normalized := NormalizeUserAgentVersion(version)
+	if normalized == "" {
+		normalized = defaultUserAgentVersion
+	}
+	if envUserAgentCL != "" && normalized == defaultUserAgentVersion {
+		return envUserAgentCL
+	}
+	if cl, ok := knownHubVersionCLs[normalized]; ok {
+		return cl
+	}
+	if envUserAgentCL != "" {
+		return envUserAgentCL
+	}
+	return DefaultUserAgentCL
 }
 
 // GetDefaultUserAgentVersion 返回配置文件/环境变量层面的默认版本号。
@@ -120,12 +168,17 @@ func GetUserAgentVersionForContext(ctx context.Context) string {
 	return defaultUserAgentVersion
 }
 
-// BuildUserAgent 使用指定版本号构造 User-Agent；版本为空或非法时回退默认值。
+// BuildUserAgent 使用指定版本号构造官方 Hub aidev_client 完整指纹 User-Agent；版本为空或非法时回退默认值。
 func BuildUserAgent(version string) string {
-	if normalized := NormalizeUserAgentVersion(version); normalized != "" {
-		return fmt.Sprintf("antigravity/hub/%s windows/amd64", normalized)
+	resolved := NormalizeUserAgentVersion(version)
+	if resolved == "" {
+		resolved = defaultUserAgentVersion
 	}
-	return fmt.Sprintf("antigravity/hub/%s windows/amd64", defaultUserAgentVersion)
+	return fmt.Sprintf(
+		"antigravity/hub/%s (aidev_client; os_type=windows; arch=amd64; cl=%s)",
+		resolved,
+		ResolveUserAgentCL(resolved),
+	)
 }
 
 // GetUserAgentForContext 返回当前请求应使用的 User-Agent。

@@ -712,13 +712,24 @@ func TestAntigravityCompatResponsesCodexWebSearchMixedWithFunctionsDropsBuiltins
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
 	requestBody := upstream.requestBodies[0]
-	require.Equal(t, "agent", gjson.GetBytes(requestBody, "requestType").String())
+	require.False(t, gjson.GetBytes(requestBody, "requestType").Exists())
 	require.NotEqual(t, "gemini-2.5-flash", gjson.GetBytes(requestBody, "model").String())
 	require.True(t, gjson.GetBytes(requestBody, "request.tools.0.functionDeclarations.#(name==\"shell\")").Exists())
 	for _, tool := range gjson.GetBytes(requestBody, "request.tools").Array() {
 		require.False(t, tool.Get("googleSearch").Exists())
 	}
 	require.False(t, gjson.GetBytes(requestBody, "request.toolConfig.includeServerSideToolInvocations").Exists())
+
+	upstreamAgent := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+	svcAgent := newAntigravityCompatService(config.GatewayConfig{
+		MaxLineSize:                defaultMaxLineSize,
+		AntigravityRequestTypeMode: "agent",
+	}, upstreamAgent)
+	cAgent, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
+	_, err = svcAgent.ForwardAsResponses(context.Background(), cAgent, newAntigravityCompatAccount(AccountTypeOAuth), body, nil)
+	require.NoError(t, err)
+	require.Len(t, upstreamAgent.requestBodies, 1)
+	require.Equal(t, "agent", gjson.GetBytes(upstreamAgent.requestBodies[0], "requestType").String())
 }
 
 func TestAntigravityCompatPreservesChatTokenLimit(t *testing.T) {

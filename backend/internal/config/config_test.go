@@ -138,6 +138,15 @@ func TestLoadAntigravityGeminiOmitIncludeThoughtsFromEnv(t *testing.T) {
 	cfg, err := Load()
 	require.NoError(t, err)
 	require.True(t, cfg.Gateway.AntigravityGeminiOmitIncludeThoughts)
+	require.Equal(t, "omit", cfg.Gateway.AntigravityRequestTypeMode)
+}
+
+func TestLoadAntigravityRequestTypeModeFromEnv(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("GATEWAY_ANTIGRAVITY_REQUEST_TYPE_MODE", "agent")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, "agent", cfg.Gateway.AntigravityRequestTypeMode)
 }
 
 func TestLoadGeminiSameAccountRetries(t *testing.T) {

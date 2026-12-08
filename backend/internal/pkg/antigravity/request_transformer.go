@@ -41,18 +41,52 @@ func generateStableSessionID(contents []GeminiContent) string {
 	return "-" + strconv.FormatInt(n, 10)
 }
 
+const (
+	// RequestTypeModeOmit 默认省略 v1internal 顶层 requestType（纯 web_search 请求除外），
+	// 规避 agy 1.5.17+ / Cloud Code PA 对 "requestType": "agent" 触发的 4x 配额扣费倍率（Issue #4160）。
+	RequestTypeModeOmit = "omit"
+	// RequestTypeModeAgent 显式携带 "requestType": "agent"。
+	RequestTypeModeAgent = "agent"
+)
+
+// NormalizeRequestTypeMode 归一化 requestType 策略配置（默认回退为 RequestTypeModeOmit）。
+func NormalizeRequestTypeMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case RequestTypeModeAgent:
+		return RequestTypeModeAgent
+	case RequestTypeModeOmit, "":
+		return RequestTypeModeOmit
+	default:
+		return RequestTypeModeOmit
+	}
+}
+
+// ResolveV1InternalRequestType 计算 v1internal 顶层 requestType 字段值；返回空串时由 omitempty 省略。
+func ResolveV1InternalRequestType(mode string, isWebSearchOnly bool) string {
+	if isWebSearchOnly {
+		return "web_search"
+	}
+	if NormalizeRequestTypeMode(mode) == RequestTypeModeAgent {
+		return "agent"
+	}
+	return ""
+}
+
 type TransformOptions struct {
 	EnableIdentityPatch bool
 	// IdentityPatch 可选：自定义注入到 systemInstruction 开头的身份防护提示词；
 	// 为空时使用默认模板（包含 [IDENTITY_PATCH] 及 SYSTEM_PROMPT_BEGIN 标记）。
 	IdentityPatch string
 	EnableMCPXML  bool
+	// RequestTypeMode 控制 v1internal 顶层 requestType 字段策略（"omit" | "agent"，默认 "omit"）。
+	RequestTypeMode string
 }
 
 func DefaultTransformOptions() TransformOptions {
 	return TransformOptions{
 		EnableIdentityPatch: true,
 		EnableMCPXML:        true,
+		RequestTypeMode:     RequestTypeModeOmit,
 	}
 }
 
@@ -95,10 +129,9 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// includeServerSideToolInvocations 仍会 400，见 issue #6464），混用时会丢弃内置搜索，
 	// 因此不能再强制切到 gemini-2.5-flash，否则 Codex 等带 shell 工具的请求会整单失败。
 	useWebSearchRequest := hasWebSearchTool(claudeReq.Tools) && !hasClientFunctionTools(claudeReq.Tools)
-	requestType := "agent"
+	requestType := ResolveV1InternalRequestType(opts.RequestTypeMode, useWebSearchRequest)
 	targetModel := mappedModel
 	if useWebSearchRequest {
-		requestType = "web_search"
 		if targetModel != webSearchFallbackModel {
 			targetModel = webSearchFallbackModel
 		}

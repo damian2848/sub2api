@@ -1101,6 +1101,14 @@ func TestResolveAntigravityForwardBaseURL(t *testing.T) {
 			name: "stored pro tier id defaults to daily", account: &Account{Credentials: map[string]any{"plan_type": "g1-pro-tier"}},
 			want: dailyURL,
 		},
+		{
+			name: "stored plus tier id defaults to daily", account: &Account{Credentials: map[string]any{"plan_type": "g1-plus-tier"}},
+			want: dailyURL,
+		},
+		{
+			name: "plus plan defaults to daily", account: &Account{Credentials: map[string]any{"plan_type": "Plus"}},
+			want: dailyURL,
+		},
 		{name: "free tier id defaults to prod", account: &Account{Credentials: map[string]any{"plan_type": "free-tier"}}, want: prodURL},
 		{name: "free defaults to prod", account: &Account{Credentials: map[string]any{"plan_type": "free"}}, want: prodURL},
 		{name: "abnormal defaults to prod", account: &Account{Credentials: map[string]any{"plan_type": "Abnormal"}}, want: prodURL},

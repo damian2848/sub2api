@@ -590,11 +590,23 @@ func (s *AntigravityGatewayService) buildClaudeTestRequest(projectID, mappedMode
 		MaxTokens: antigravityTestMaxOutputTokens,
 		Stream:    false,
 	}
-	return antigravity.TransformClaudeToGemini(claudeReq, projectID, mappedModel)
+	return antigravity.TransformClaudeToGeminiWithOptions(claudeReq, projectID, mappedModel, antigravity.TransformOptions{
+		EnableIdentityPatch: true,
+		EnableMCPXML:        true,
+		RequestTypeMode:     s.resolveAntigravityRequestTypeMode(),
+	})
+}
+
+func (s *AntigravityGatewayService) resolveAntigravityRequestTypeMode() string {
+	if s != nil && s.settingService != nil && s.settingService.cfg != nil {
+		return antigravity.NormalizeRequestTypeMode(s.settingService.cfg.Gateway.AntigravityRequestTypeMode)
+	}
+	return antigravity.RequestTypeModeOmit
 }
 
 func (s *AntigravityGatewayService) getClaudeTransformOptions(ctx context.Context) antigravity.TransformOptions {
 	opts := antigravity.DefaultTransformOptions()
+	opts.RequestTypeMode = s.resolveAntigravityRequestTypeMode()
 	if group, ok := ctx.Value(ctxkey.Group).(*Group); ok && group != nil {
 		opts.EnableMCPXML = group.MCPXMLInject
 	}
@@ -767,12 +779,14 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 	}
 
 	wrapped := map[string]any{
-		"project":     projectID,
-		"requestId":   "agent-" + uuid.New().String(),
-		"userAgent":   "antigravity", // 固定值，与官方客户端一致
-		"requestType": "agent",
-		"model":       model,
-		"request":     request,
+		"project":   projectID,
+		"requestId": "agent-" + uuid.New().String(),
+		"userAgent": "antigravity", // 固定值，与官方客户端一致
+		"model":     model,
+		"request":   request,
+	}
+	if reqType := antigravity.ResolveV1InternalRequestType(s.resolveAntigravityRequestTypeMode(), false); reqType != "" {
+		wrapped["requestType"] = reqType
 	}
 
 	return json.Marshal(wrapped)
