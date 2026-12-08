@@ -693,12 +693,23 @@ export default {
       groupLabel: '分组',
       rateLabel: '倍率',
       modelLabel: '模型',
-      searchPlaceholder: '搜索模型名称',
-      all: '全部'
+      searchPlaceholder: '搜索模型名称...',
+      all: '全部',
+      reset: '重置筛选',
+      resultSummary: '{groups} 个分组 · {models} 个模型',
+      expandAll: '全部展开',
+      collapseAll: '全部收起'
     },
+    stats: {
+      platforms: '接入平台',
+      groups: '可用分组',
+      models: '在线模型'
+    },
+    noticeTitle: '计费说明',
     badges: {
       exclusive: '专属分组',
-      subscription: '订阅'
+      subscription: '订阅',
+      modelCount: '{count} 个模型'
     },
     detail: {
       noModels: '该分组暂未配置模型',

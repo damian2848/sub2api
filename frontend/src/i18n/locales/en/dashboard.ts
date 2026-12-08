@@ -688,12 +688,23 @@ export default {
       groupLabel: 'Group',
       rateLabel: 'Rate',
       modelLabel: 'Model',
-      searchPlaceholder: 'Search models',
-      all: 'All'
+      searchPlaceholder: 'Search model name...',
+      all: 'All',
+      reset: 'Reset filters',
+      resultSummary: '{groups} groups · {models} models',
+      expandAll: 'Expand all',
+      collapseAll: 'Collapse all'
     },
+    stats: {
+      platforms: 'Platforms',
+      groups: 'Groups',
+      models: 'Models'
+    },
+    noticeTitle: 'Pricing Notice',
     badges: {
       exclusive: 'Exclusive',
-      subscription: 'Subscription'
+      subscription: 'Subscription',
+      modelCount: '{count} models'
     },
     detail: {
       noModels: 'No models configured for this group',

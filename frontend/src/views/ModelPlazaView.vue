@@ -4,10 +4,22 @@
     <ModelPlazaContent :response="data" :loading="loading" :error="loadFailed" embedded />
   </AppLayout>
 
-  <!-- 独立形态:自带导航条(logo/站名 + 登录/回后台) -->
-  <div v-else class="min-h-screen bg-gray-50 dark:bg-dark-950">
+  <!-- 独立形态:唯美流光氛围画布 + 玻璃态导航条 -->
+  <div
+    v-else
+    class="plaza-standalone relative min-h-screen overflow-x-clip bg-[#f7f9fc] text-gray-900 dark:bg-[#060913] dark:text-gray-100"
+  >
+    <!-- 氛围流光背景层 -->
+    <div class="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+      <div class="plaza-orb plaza-orb-1"></div>
+      <div class="plaza-orb plaza-orb-2"></div>
+      <div class="plaza-orb plaza-orb-3"></div>
+      <div class="plaza-grid-veil"></div>
+    </div>
+
     <PlazaNavBar />
-    <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+
+    <main class="relative z-10 mx-auto max-w-[1380px] px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-10">
       <ModelPlazaContent :response="data" :loading="loading" :error="loadFailed" />
     </main>
   </div>
@@ -46,3 +58,90 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style scoped>
+.plaza-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(96px);
+  will-change: transform, opacity;
+  opacity: 0.45;
+}
+
+.dark .plaza-orb {
+  opacity: 0.28;
+}
+
+.plaza-orb-1 {
+  top: -14rem;
+  left: -8rem;
+  width: 36rem;
+  height: 36rem;
+  background: radial-gradient(circle, rgba(20, 184, 166, 0.42) 0%, rgba(6, 182, 212, 0.14) 55%, transparent 75%);
+  animation: plaza-drift-1 22s ease-in-out infinite alternate;
+}
+
+.plaza-orb-2 {
+  top: -10rem;
+  right: -10rem;
+  width: 34rem;
+  height: 34rem;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.36) 0%, rgba(168, 85, 247, 0.14) 55%, transparent 75%);
+  animation: plaza-drift-2 26s ease-in-out infinite alternate;
+}
+
+.plaza-orb-3 {
+  bottom: -16rem;
+  left: 35%;
+  width: 38rem;
+  height: 38rem;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.24) 0%, rgba(20, 184, 166, 0.1) 55%, transparent 75%);
+  animation: plaza-drift-3 30s ease-in-out infinite alternate;
+}
+
+.plaza-grid-veil {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.24) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, black 15%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, black 15%, transparent 80%);
+}
+
+.dark .plaza-grid-veil {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.11) 1px, transparent 1px);
+}
+
+@keyframes plaza-drift-1 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(4rem, 2.5rem, 0) scale(1.08);
+  }
+}
+
+@keyframes plaza-drift-2 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(-3.5rem, 3rem, 0) scale(1.06);
+  }
+}
+
+@keyframes plaza-drift-3 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(2.5rem, -2rem, 0) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plaza-orb {
+    animation: none;
+  }
+}
+</style>
