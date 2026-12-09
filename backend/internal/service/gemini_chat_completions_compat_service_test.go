@@ -2,8 +2,14 @@ package service
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -222,4 +228,46 @@ func TestConvertGeminiToClaudeMessageOmitsThoughtParts(t *testing.T) {
 	require.Equal(t, "tool_use", toolUse["type"])
 	require.Equal(t, "get_weather", toolUse["name"])
 	require.Equal(t, "tool_use", got["stop_reason"])
+}
+
+func TestGeminiChatCompletionsStreamKeepalive(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := &GeminiMessagesCompatService{
+		cfg: &config.Config{
+			Gateway: config.GatewayConfig{
+				MaxLineSize:             defaultMaxLineSize,
+				StreamKeepaliveInterval: 1,
+			},
+		},
+	}
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	reader, writer := io.Pipe()
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       reader,
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.handleChatCompletionsStreamingResponseFromGemini(c, resp, time.Now(), "gemini-4-neon-high", false, true)
+		done <- err
+	}()
+
+	// Hold upstream idle longer than the 1s keepalive interval before sending first chunk.
+	time.Sleep(1500 * time.Millisecond)
+	_, err := io.WriteString(writer, `data: {"candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}`+"\n\n")
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	require.NoError(t, <-done)
+	require.NoError(t, reader.Close())
+
+	body := rec.Body.String()
+	require.Contains(t, body, ":\n\n", "expected SSE keepalive comment while upstream is idle")
+	require.Contains(t, body, `"content":"hello"`)
+	require.Contains(t, body, "data: [DONE]\n\n")
 }
