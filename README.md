@@ -29,7 +29,7 @@
 | 在线自更新 | 指向一开库，Docker 内仍允许原地替换二进制 | 更新源改指二开库、支持 `-erkai.N` 版本比较，容器内禁用原地自更新/回退且 `/app/sub2api` 设为只读 |
 | 公开接口 | 官方既有接口 | 新增只读 `GET /api/v1/public/pelican-showcase` |
 | 数据库迁移 | 官方迁移 | 在官方迁移之后追加 `262`–`265`（鹈鹕测智）、`266`（账号按分组可用模型筛选）、`267`（账号按分组禁用缓存计费） |
-| 版本号 | 官方发版号 | 基线跟随上游 `0.2.28`，二开发布使用 `-erkai.N` 后缀（当前 `0.2.28-erkai.1`） |
+| 版本号 | 官方发版号 | 基线跟随上游 `0.2.28`，二开发布使用 `-erkai.N` 后缀（当前 `0.2.28-erkai.2`） |
 | 其他功能 | 原生 | 不改、不重复实现；随上游同步 |
 | 分支 | 官方多分支 | 仅 `main` |
 | 代码增量 | — | `backend/internal/service/pelican_*`、`backend/internal/repository/pelican_*`、`frontend/src/views/**/Pelican*`、`docs/pelican-*` |
