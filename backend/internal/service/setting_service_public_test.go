@@ -69,6 +69,25 @@ func TestSettingService_GetPublicSettings_ExposesRegistrationEmailSuffixWhitelis
 	require.Equal(t, []string{"@example.com", "@foo.bar", "*.edu.cn"}, settings.RegistrationEmailSuffixWhitelist)
 }
 
+func TestTelegramGroupURLPublicSettingsAndInjection(t *testing.T) {
+	for _, tc := range []struct {
+		values map[string]string
+		want   string
+	}{
+		{nil, "https://t.me/gpt56_site"},
+		{map[string]string{SettingKeyTelegramGroupURL: " https://t.me/example "}, "https://t.me/example"},
+		{map[string]string{SettingKeyTelegramGroupURL: ""}, ""},
+	} {
+		svc := NewSettingService(&settingPublicRepoStub{values: tc.values}, &config.Config{})
+		public, err := svc.GetPublicSettings(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, tc.want, public.TelegramGroupURL)
+		payload, err := svc.GetPublicSettingsForInjection(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, tc.want, payload.(*PublicSettingsInjectionPayload).TelegramGroupURL)
+	}
+}
+
 func TestSettingService_GetPublicSettings_ExposesTablePreferences(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{

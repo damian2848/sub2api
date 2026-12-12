@@ -387,6 +387,7 @@ const baseSettingsResponse = {
   site_subtitle: "",
   api_base_url: "",
   contact_info: "",
+  telegram_group_url: "https://t.me/example",
   doc_url: "",
   home_content: "",
   compact_home_enabled: false,
@@ -747,6 +748,19 @@ describe("admin SettingsView payment visible method controls", () => {
         { ...menuItems[1], hide_open_button: false },
       ],
     }));
+    wrapper.unmount();
+  });
+
+  it.each(["https://t.me/gpt56_site", ""])('saves Telegram group URL "%s" and refreshes the sidebar', async (link) => {
+    const wrapper = mountView();
+    await flushPromises();
+    const field = wrapper.get<HTMLInputElement>("#telegram-group-url");
+    expect(field.element.value).toBe("https://t.me/example");
+    await field.setValue(link);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ telegram_group_url: link }));
+    expect(fetchPublicSettings).toHaveBeenCalledWith(true);
     wrapper.unmount();
   });
 

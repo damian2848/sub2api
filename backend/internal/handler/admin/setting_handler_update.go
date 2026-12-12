@@ -158,6 +158,7 @@ type UpdateSettingsRequest struct {
 	SiteSubtitle                string                `json:"site_subtitle"`
 	APIBaseURL                  string                `json:"api_base_url"`
 	ContactInfo                 string                `json:"contact_info"`
+	TelegramGroupURL            string                `json:"telegram_group_url"`
 	DocURL                      string                `json:"doc_url"`
 	HomeContent                 string                `json:"home_content"`
 	CompactHomeEnabled          bool                  `json:"compact_home_enabled"`
@@ -1264,6 +1265,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			return
 		}
 	}
+	req.TelegramGroupURL = strings.TrimSpace(req.TelegramGroupURL)
+	if req.TelegramGroupURL != "" && (!strings.HasPrefix(strings.ToLower(req.TelegramGroupURL), "https://") ||
+		config.ValidateAbsoluteHTTPURL(req.TelegramGroupURL) != nil) {
+		response.BadRequest(c, "Telegram Group URL must be an absolute HTTPS URL")
+		return
+	}
 
 	// 自定义菜单项验证
 	const (
@@ -1645,6 +1652,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SiteSubtitle:                           req.SiteSubtitle,
 		APIBaseURL:                             req.APIBaseURL,
 		ContactInfo:                            req.ContactInfo,
+		TelegramGroupURL:                       req.TelegramGroupURL,
 		DocURL:                                 req.DocURL,
 		HomeContent:                            req.HomeContent,
 		CompactHomeEnabled:                     req.CompactHomeEnabled,
@@ -2309,6 +2317,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SiteSubtitle:                                           updatedSettings.SiteSubtitle,
 		APIBaseURL:                                             updatedSettings.APIBaseURL,
 		ContactInfo:                                            updatedSettings.ContactInfo,
+		TelegramGroupURL:                                       updatedSettings.TelegramGroupURL,
 		DocURL:                                                 updatedSettings.DocURL,
 		HomeContent:                                            updatedSettings.HomeContent,
 		CompactHomeEnabled:                                     updatedSettings.CompactHomeEnabled,

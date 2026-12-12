@@ -192,6 +192,7 @@ export default {
     myAccount: 'My Account',
     lightMode: 'Light Mode',
     darkMode: 'Dark Mode',
+    telegramGroup: 'Telegram Group',
     collapse: 'Collapse',
     expand: 'Expand',
     logout: 'Logout',

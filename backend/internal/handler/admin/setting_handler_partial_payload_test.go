@@ -66,6 +66,28 @@ func TestUpdateSettingsSMTPFromAliasIsWritable(t *testing.T) {
 	require.Equal(t, "new@example.com", repo.values[service.SettingKeySMTPFrom])
 }
 
+func TestUpdateSettingsTelegramGroupURL(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+	const key = service.SettingKeyTelegramGroupURL
+	const link = "https://t.me/+ExampleInvite"
+	rec := doUpdateSettings(t, h, map[string]any{key: "  " + link + " "}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), link)
+	require.Equal(t, link, repo.values[key])
+	rec = doUpdateSettings(t, h, map[string]any{"site_name": "Example"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, link, repo.values[key])
+	for _, invalid := range []string{"http://t.me/group", "/group", "https://", "javascript:void(0)"} {
+		rec = doUpdateSettings(t, h, map[string]any{key: invalid}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, link, repo.values[key])
+	}
+	rec = doUpdateSettings(t, h, map[string]any{key: ""}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, repo.values, key)
+	require.Empty(t, repo.values[key])
+}
+
 func TestUpdateSettingsGrokDefaultBaseURLModeIsWritable(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
 		service.SettingKeyGrokDefaultBaseURLMode: service.GrokDefaultBaseURLModeCLI,

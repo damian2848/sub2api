@@ -2,7 +2,29 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import AppSidebar from '../AppSidebar.vue'
+
+const app = reactive({
+  sidebarCollapsed: false,
+  backendModeEnabled: true,
+  cachedPublicSettings: { telegram_group_url: '' }
+})
+vi.mock('@/stores/app', () => ({ useAppStore: () => app }))
+vi.mock('@/stores', () => ({
+  useAppStore: () => app,
+  useAdminSettingsStore: () => ({}),
+  useOnboardingStore: () => ({}),
+  useAuthStore: () => ({ isAdmin: false })
+}))
+vi.mock('@/composables/useBatchImageAccess', () => ({
+  useBatchImageAccess: () => ({ refreshBatchImageAccess: vi.fn() })
+}))
+vi.mock('vue-router', () => ({ useRoute: () => ({}), useRouter: () => ({}) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/components/common/VersionBadge.vue', () => ({ default: { render: () => null } }))
 
 const componentPath = resolve(dirname(fileURLToPath(import.meta.url)), '../AppSidebar.vue')
 const componentSource = readFileSync(componentPath, 'utf8')
@@ -88,5 +110,34 @@ describe('AppSidebar MCP entry', () => {
     expect(componentSource).toMatch(/path: '\/settings\/mcp'[^\n]*icon: MCPIcon, featureFlag: flagMCP/)
     expect(componentSource).toMatch(/if \(flagMCP\(\)\) filtered\.push\(\{ path: '\/settings\/mcp'[^\n]*icon: MCPIcon/)
     expect(componentSource).not.toMatch(/path: '\/settings\/mcp'[^\n]*PluginIcon/)
+  })
+})
+
+describe('AppSidebar Telegram group entry', () => {
+  it('updates the destination and hides cleared or unsafe links without remounting', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const wrapper = mount(AppSidebar, { global: { stubs: { RouterLink: true } } })
+    const selector = 'a[aria-label="nav.telegramGroup"]'
+    try {
+      expect(wrapper.find(selector).exists()).toBe(false)
+      for (const link of ['https://t.me/gpt56_site', 'https://t.me/+ExampleInvite']) {
+        app.cachedPublicSettings.telegram_group_url = link
+        await nextTick()
+        expect(wrapper.get(selector).attributes()).toMatchObject({
+          href: link, target: '_blank', rel: 'noopener noreferrer'
+        })
+      }
+      app.sidebarCollapsed = true
+      await nextTick()
+      expect(wrapper.get(selector).attributes('title')).toBe('nav.telegramGroup')
+      for (const link of ['', 'http://t.me/group', 'javascript:void(0)']) {
+        app.cachedPublicSettings.telegram_group_url = link
+        await nextTick()
+        expect(wrapper.find(selector).exists()).toBe(false)
+      }
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
   })
 })

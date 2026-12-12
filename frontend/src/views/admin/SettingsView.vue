@@ -6630,6 +6630,28 @@
                 </p>
               </div>
 
+              <!-- Telegram Group URL -->
+              <div>
+                <label
+                  class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  for="telegram-group-url"
+                >
+                  {{ t("admin.settings.site.telegramGroupUrl") }}
+                </label>
+                <input
+                  id="telegram-group-url"
+                  v-model.trim="form.telegram_group_url"
+                  type="url"
+                  pattern="[Hh][Tt][Tt][Pp][Ss]://.+"
+                  aria-describedby="telegram-group-url-hint"
+                  class="input font-mono text-sm"
+                  :placeholder="t('admin.settings.site.telegramGroupUrlPlaceholder')"
+                />
+                <p id="telegram-group-url-hint" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.site.telegramGroupUrlHint") }}
+                </p>
+              </div>
+
               <!-- Doc URL -->
               <div>
                 <label
@@ -9778,6 +9800,7 @@ const form = reactive<SettingsForm>({
   site_subtitle: "Subscription to API Conversion Platform",
   api_base_url: "",
   contact_info: "",
+  telegram_group_url: "",
   doc_url: "",
   home_content: "",
   compact_home_enabled: false,
@@ -11485,6 +11508,7 @@ async function saveSettings() {
       site_subtitle: form.site_subtitle,
       api_base_url: form.api_base_url,
       contact_info: form.contact_info,
+      telegram_group_url: form.telegram_group_url.trim(),
       doc_url: form.doc_url,
       home_content: form.home_content,
       compact_home_enabled: form.compact_home_enabled,
