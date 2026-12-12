@@ -87,15 +87,12 @@ func TestAccountsAllowedInGroupForModel(t *testing.T) {
 		{ID: 2, AccountGroups: []AccountGroup{{GroupID: groupID}}},
 	}
 
-	same := accountsAllowedInGroupForModel(accounts, &groupID, "gpt-5.5")
-	require.Len(t, same, 2)
-	require.Same(t, &accounts[0], &same[0], "没有账号被排除时原样返回，不拷贝")
-
-	filtered := accountsAllowedInGroupForModel(accounts, &groupID, "gpt-5.4")
-	require.Len(t, filtered, 1)
-	require.Equal(t, int64(2), filtered[0].ID)
-
-	require.Len(t, accountsAllowedInGroupForModel(accounts, nil, "gpt-5.4"), 2)
+	for i := range accounts {
+		require.True(t, accounts[i].IsModelAllowedInGroup(&groupID, "gpt-5.5"))
+		require.True(t, accounts[i].IsModelAllowedInGroup(nil, "gpt-5.4"))
+	}
+	require.False(t, accounts[0].IsModelAllowedInGroup(&groupID, "gpt-5.4"))
+	require.True(t, accounts[1].IsModelAllowedInGroup(&groupID, "gpt-5.4"))
 }
 
 // groupAllowedModelsFixture 构造走负载感知路径的 GatewayService：分组 10 下有两个账号，

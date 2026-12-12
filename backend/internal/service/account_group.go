@@ -170,28 +170,6 @@ func groupAllowedConcreteModels(account *Account, groupID *int64) []string {
 	return out
 }
 
-// accountsAllowedInGroupForModel 返回在本分组里允许服务该模型的账号。
-// 没有账号因分组限制被排除时原样返回入参，不产生拷贝。
-func accountsAllowedInGroupForModel(accounts []Account, groupID *int64, modelID string) []Account {
-	if groupID == nil {
-		return accounts
-	}
-	for i := range accounts {
-		if accounts[i].IsModelAllowedInGroup(groupID, modelID) {
-			continue
-		}
-		filtered := make([]Account, 0, len(accounts)-1)
-		filtered = append(filtered, accounts[:i]...)
-		for j := i + 1; j < len(accounts); j++ {
-			if accounts[j].IsModelAllowedInGroup(groupID, modelID) {
-				filtered = append(filtered, accounts[j])
-			}
-		}
-		return filtered
-	}
-	return accounts
-}
-
 // IsModelSupportedInGroup 同时检查账号自身是否支持该模型、以及分组是否允许它服务该模型。
 // 供没有平台特殊映射逻辑的调度路径使用；需要平台映射的路径分别调用两者。
 func (a *Account) IsModelSupportedInGroup(groupID *int64, requestedModel string) bool {

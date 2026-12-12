@@ -23,7 +23,7 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Verify Go version
         run: |
-          go version | grep -q 'go1.27.4'
+          test "$(go env GOVERSION)" = "go$(awk '$1 == "go" {print $2}' backend/go.mod)"
       - name: Run govulncheck
         working-directory: backend
         run: |

@@ -359,16 +359,6 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	}, nil
 }
 
-func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestFunc(
-	account *Account,
-	mappedModel string,
-	geminiReq []byte,
-	clientStream bool,
-	useUpstreamStream bool,
-) (func(context.Context) (*http.Request, string, error), string) {
-	return s.buildGeminiChatCompletionsUpstreamRequestFuncWithSession(nil, account, mappedModel, geminiReq, clientStream, useUpstreamStream, "")
-}
-
 func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestFuncWithSession(
 	c *gin.Context,
 	account *Account,

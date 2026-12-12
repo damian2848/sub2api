@@ -464,12 +464,15 @@ func TestOpenAIGatewayService_RecordUsage_DisableCacheBilling(t *testing.T) {
 }
 
 func TestRewriteDisableCacheBillingSSELine_CRLFAndComment(t *testing.T) {
+	rewrite := func(payload []byte) []byte {
+		return RewriteDisableCacheBillingUsageJSON(CacheBillingFormatOpenAI, payload)
+	}
 	line := "data: {\"usage\":{\"prompt_tokens\":100,\"prompt_tokens_details\":{\"cached_tokens\":60}}}\r\n"
-	rewritten := string(rewriteDisableCacheBillingSSELine(CacheBillingFormatOpenAI, []byte(line)))
+	rewritten := string(rewriteUsageSSELine(rewrite, []byte(line)))
 	require.True(t, strings.HasSuffix(rewritten, "\r\n"))
 	require.NotContains(t, rewritten, "cached_tokens")
 	require.Contains(t, rewritten, `"prompt_tokens":100`)
 
 	done := "data: [DONE]\n"
-	require.Equal(t, done, string(rewriteDisableCacheBillingSSELine(CacheBillingFormatOpenAI, []byte(done))))
+	require.Equal(t, done, string(rewriteUsageSSELine(rewrite, []byte(done))))
 }

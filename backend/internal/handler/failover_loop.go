@@ -285,7 +285,7 @@ func (s *FailoverState) allExclusionsAreProfitVetoed() bool {
 }
 
 // allRetryableExclusionsArePoolMode 判断排除集合中除利润门否决外的账号是否全部属于池模式账号
-//（即没有任何非池模式账号可供单账号 503 退避重试）。
+// （即没有任何非池模式账号可供单账号 503 退避重试）。
 func (s *FailoverState) allRetryableExclusionsArePoolMode() bool {
 	if s == nil || len(s.poolModeAccountIDs) == 0 || len(s.FailedAccountIDs) == 0 {
 		return false

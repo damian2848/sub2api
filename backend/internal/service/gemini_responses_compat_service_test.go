@@ -18,7 +18,6 @@ import (
 )
 
 type geminiResponsesRecordingUpstream struct {
-	mu        int
 	requests  []*http.Request
 	bodies    [][]byte
 	profiles  []HTTPUpstreamProfile

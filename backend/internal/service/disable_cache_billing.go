@@ -459,12 +459,6 @@ func rewriteGeminiUsageMetadataObject(payload []byte, path string) ([]byte, bool
 	return out, true
 }
 
-func rewriteDisableCacheBillingSSELine(format CacheBillingUsageFormat, line []byte) []byte {
-	return rewriteUsageSSELine(func(payload []byte) []byte {
-		return RewriteDisableCacheBillingUsageJSON(format, payload)
-	}, line)
-}
-
 func rewriteUsageSSELine(rewriteJSON func([]byte) []byte, line []byte) []byte {
 	// 仅处理 data: 行；保留原始空格与行尾（\r\n 或 \n）。
 	if !bytes.HasPrefix(line, []byte("data:")) {
