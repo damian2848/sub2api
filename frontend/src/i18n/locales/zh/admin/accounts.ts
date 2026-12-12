@@ -123,6 +123,15 @@ export default {
       title: '账号管理',
       description: '管理 AI 平台账号和 Cookie',
       createAccount: '添加账号',
+      downstreamTokenScaling: {
+        title: '下游 Token 阈值倍率',
+        hint: '同步作用于下游响应 usage、本站用户使用记录与客户扣费；阈值按单请求分别判断，严格超过才乘倍率并向上取整。缓存及推理等明细不变，账号真实成本/利润统计与配额仍按原始用量计算。Claude 输入阈值不含缓存。',
+        inputThreshold: '输入 Token 阈值（0–1e12）',
+        inputMultiplier: '输入倍率（1–100）',
+        outputThreshold: '输出 Token 阈值（0–1e12）',
+        outputMultiplier: '输出倍率（1–100）',
+        invalid: '请填写有效阈值（0–1e12整数）和倍率（1–100）。'
+      },
       autoRefresh: '自动刷新',
       enableAutoRefresh: '启用自动刷新',
       refreshInterval5s: '5 秒',

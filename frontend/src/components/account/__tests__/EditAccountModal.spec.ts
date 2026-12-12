@@ -2358,4 +2358,38 @@ describe('EditAccountModal ollama_cloud regressions', () => {
     })
     wrapper.unmount()
   })
+
+  it('loads, saves, and reloads downstream scaling after cancel/reopen without mutating the account snapshot', async () => {
+    const account = {
+      ...buildAccount(),
+      extra: {
+        keep_me: 'yes',
+        downstream_token_scaling: {
+          enabled: true,
+          input_threshold: 23,
+          input_multiplier: 2,
+          output_threshold: 45,
+          output_multiplier: 3
+        }
+      }
+    } as any
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const inputThreshold = wrapper.get('[data-testid="downstream-input-threshold"]')
+    expect((inputThreshold.element as HTMLInputElement).value).toBe('23')
+    await inputThreshold.setValue('30')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      keep_me: 'yes',
+      downstream_token_scaling: { enabled: true, input_threshold: 30, input_multiplier: 2, output_threshold: 45, output_multiplier: 3 }
+    })
+    expect(account.extra.downstream_token_scaling.input_threshold).toBe(23)
+
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="downstream-input-threshold"]').element as HTMLInputElement).value).toBe('23')
+    wrapper.unmount()
+  })
 })

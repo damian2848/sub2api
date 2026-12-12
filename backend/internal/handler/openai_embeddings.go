@@ -213,7 +213,7 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			defer service.WrapDisableCacheBillingResponseWriter(c, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatOpenAI)()
+			defer service.WrapAccountUsageResponseWriter(c, account, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatOpenAI)()
 			return h.gatewayService.ForwardEmbeddings(c.Request.Context(), c, account, forwardBody, "")
 		}()
 

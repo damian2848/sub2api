@@ -3949,6 +3949,7 @@
           data-tour="account-form-groups"
         />
       </div>
+      <DownstreamTokenScalingSettings v-model="downstreamTokenScaling" />
 
     </form>
 
@@ -4362,6 +4363,8 @@ import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import DownstreamTokenScalingSettings from '@/components/account/DownstreamTokenScalingSettings.vue'
+import { DEFAULT_DOWNSTREAM_TOKEN_SCALING, mergeDownstreamTokenScaling, type DownstreamTokenScaling } from '@/components/account/downstreamTokenScaling'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import { applyExplicitCacheUpstreamCredentials, isOfficialGeminiBaseUrl } from '@/utils/geminiExplicitCache'
@@ -4451,8 +4454,10 @@ const oauthStepTitle = computed(() => {
 const upstreamRequestIdHeader = ref('')
 const withUpstreamRequestIdHeader = <T extends Record<string, unknown> | undefined>(extra: T): T | Record<string, unknown> => {
   const name = upstreamRequestIdHeader.value.trim()
-  if (!name) return extra
-  return { ...(extra || {}), upstream_request_id_header: name }
+  const withHeader = name ? { ...(extra || {}), upstream_request_id_header: name } : (extra || {})
+  const scaled = mergeDownstreamTokenScaling(withHeader, downstreamTokenScaling.value)
+  if (!scaled) throw new Error(t('admin.accounts.downstreamTokenScaling.invalid'))
+  return scaled
 }
 
 const baseUrlHint = computed(() => {
@@ -5308,6 +5313,12 @@ const form = reactive({
   group_ids: [] as number[],
   expires_at: null as number | null
 })
+const downstreamTokenScaling = ref<DownstreamTokenScaling>({ ...DEFAULT_DOWNSTREAM_TOKEN_SCALING })
+const createAccountWithScaling = (payload: CreateAccountRequest) => {
+  const extra = mergeDownstreamTokenScaling(payload.extra, downstreamTokenScaling.value)
+  if (!extra) throw new Error(t('admin.accounts.downstreamTokenScaling.invalid'))
+  return adminAPI.accounts.create({ ...payload, extra })
+}
 
 // Helper to check if current type needs OAuth flow
 const isOAuthFlow = computed(() => {
@@ -5840,7 +5851,7 @@ const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<v
 const submitCreateAccount = async (payload: CreateAccountRequest) => {
   submitting.value = true
   try {
-    const account = await adminAPI.accounts.create(withAntigravityConfirmFlag(payload))
+    const account = await createAccountWithScaling(withAntigravityConfirmFlag(payload))
     const modelMapping = payload.credentials.model_mapping
     const hasConcreteMappedTarget = payload.type === 'apikey' &&
       typeof modelMapping === 'object' &&
@@ -5885,7 +5896,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
       })
       return
     }
-    appStore.showError(error.response?.data?.message || error.response?.data?.detail || t('admin.accounts.failedToCreate'))
+    appStore.showError(error.response?.data?.message || error.response?.data?.detail || error.message || t('admin.accounts.failedToCreate'))
   } finally {
     submitting.value = false
   }
@@ -5894,6 +5905,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 // Methods
 const resetForm = () => {
   step.value = 1
+  downstreamTokenScaling.value = { ...DEFAULT_DOWNSTREAM_TOKEN_SCALING }
   form.name = ''
   form.notes = ''
   form.platform = 'anthropic'
@@ -6726,7 +6738,7 @@ const handleGrokValidateRT = async (refreshTokenInput: string) => {
           return
         }
 
-        await adminAPI.accounts.create({
+        await createAccountWithScaling({
           name: accountName,
           notes: form.notes,
           platform: 'grok',
@@ -6903,7 +6915,7 @@ const handleGrokAuthorizePassword = async (emailPasswordInput: string) => {
           return
         }
 
-        await adminAPI.accounts.create({
+        await createAccountWithScaling({
           name: accountName,
           notes: form.notes,
           platform: 'grok',
@@ -7002,7 +7014,7 @@ const handleOpenAIExchange = async (authCode: string) => {
     }
 
     if (shouldCreateOpenAI) {
-      await adminAPI.accounts.create({
+      await createAccountWithScaling({
         name: form.name,
         notes: form.notes,
         platform: 'openai',
@@ -7283,7 +7295,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
         const accountName = refreshTokens.length > 1 ? `${baseName} #${i + 1}` : baseName
 
         if (shouldCreateOpenAI) {
-          await adminAPI.accounts.create({
+          await createAccountWithScaling({
             name: accountName,
             notes: form.notes,
             platform: 'openai',
@@ -7397,7 +7409,7 @@ const handleAntigravityValidateRT = async (refreshTokenInput: string) => {
           expires_at: form.expires_at,
           auto_pause_on_expired: autoPauseOnExpired.value
         })
-        await adminAPI.accounts.create(createPayload)
+        await createAccountWithScaling(createPayload)
         successCount++
       } catch (error: any) {
         failedCount++
@@ -7762,7 +7774,7 @@ const handleCookieAuth = async (sessionKey: string) => {
           credentials.temp_unschedulable_rules = tempUnschedPayload
         }
 
-        await adminAPI.accounts.create({
+        await createAccountWithScaling({
           name: accountName,
           notes: form.notes,
           platform: form.platform,

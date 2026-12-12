@@ -760,8 +760,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
-		finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(
+		finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(
 			c,
+			account,
 			account.IsCacheBillingDisabledInGroup(apiKey.GroupID),
 			service.CacheBillingFormatGemini,
 		)

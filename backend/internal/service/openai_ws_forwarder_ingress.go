@@ -517,14 +517,16 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}, nil
 	}
 
+	usageGroupID := getOpenAIGroupIDFromContext(c)
+	rewriteClientUsage := newAccountUsageJSONRewriter(account, account.IsCacheBillingDisabledInGroup(&usageGroupID), CacheBillingFormatOpenAI)
 	writeClientMessage := func(message []byte) error {
 		writeCtx, cancel := newOpenAIWSDownstreamWriteContext(ctx, hooks, s.openAIWSWriteTimeout())
 		defer cancel()
 		message = restoreCodexToolNamesFromContext(c, message)
 		groupID := getOpenAIGroupIDFromContext(c)
 		message = rewriteCodexResponseMetadataModelsETag(groupID, message)
-		if groupID > 0 && account.IsCacheBillingDisabledInGroup(&groupID) {
-			message = RewriteDisableCacheBillingUsageJSON(CacheBillingFormatOpenAI, message)
+		if rewriteClientUsage != nil {
+			message = rewriteClientUsage(message)
 		}
 		return clientConn.Write(writeCtx, coderws.MessageText, message)
 	}

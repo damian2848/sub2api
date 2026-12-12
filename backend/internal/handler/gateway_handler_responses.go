@@ -524,7 +524,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			if sessionHash != "" {
 				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionHash)
 			}
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.geminiCompatService.ForwardAsResponses(forwardCtx, c, account, forwardBody)
 			finishDisableCacheWriter()
 		} else if shouldUseAntigravityCompat(account) {
@@ -536,7 +536,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				return
 			}
 			setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.antigravityGatewayService.ForwardAsResponses(attemptCtx, c, account, forwardBody, parsedReq)
 			finishDisableCacheWriter()
 		} else if compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) && compositePoolAccountDelegatesResponsesToOpenAI(account) {
@@ -545,7 +545,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			// 链完成，错误信封已是 OpenAI Responses 风格，不再二次包装。
 			// promptCacheKey 由链内从 body 派生（与 OpenAI handler Responses 路径一致）。
 			setOpenAIClientTransportHTTP(c)
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			openAIResult, delegateErr := h.openAIGatewayService.Forward(attemptCtx, c, account, forwardBody)
 			finishDisableCacheWriter()
 			delegated = true
@@ -553,7 +553,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			result = adaptOpenAIForwardResultToForwardResult(openAIResult)
 			err = delegateErr
 		} else {
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.gatewayService.ForwardAsResponses(attemptCtx, c, account, forwardBody, parsedReq)
 			finishDisableCacheWriter()
 		}

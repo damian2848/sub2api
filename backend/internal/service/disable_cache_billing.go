@@ -460,6 +460,12 @@ func rewriteGeminiUsageMetadataObject(payload []byte, path string) ([]byte, bool
 }
 
 func rewriteDisableCacheBillingSSELine(format CacheBillingUsageFormat, line []byte) []byte {
+	return rewriteUsageSSELine(func(payload []byte) []byte {
+		return RewriteDisableCacheBillingUsageJSON(format, payload)
+	}, line)
+}
+
+func rewriteUsageSSELine(rewriteJSON func([]byte) []byte, line []byte) []byte {
 	// 仅处理 data: 行；保留原始空格与行尾（\r\n 或 \n）。
 	if !bytes.HasPrefix(line, []byte("data:")) {
 		return line
@@ -478,7 +484,7 @@ func rewriteDisableCacheBillingSSELine(format CacheBillingUsageFormat, line []by
 		prefixLen++
 	}
 	payload := body[prefixLen:]
-	rewritten := RewriteDisableCacheBillingUsageJSON(format, payload)
+	rewritten := rewriteJSON(payload)
 	// fast-path: 未发生变化直接返回原切片（零拷贝）
 	if len(rewritten) == len(payload) && (len(payload) == 0 || &rewritten[0] == &payload[0]) {
 		return line
@@ -490,21 +496,21 @@ func rewriteDisableCacheBillingSSELine(format CacheBillingUsageFormat, line []by
 	return out
 }
 
-type disableCacheBillingWriterMode uint8
+type usageResponseWriterMode uint8
 
 const (
-	disableCacheBillingModeUndecided disableCacheBillingWriterMode = iota
-	disableCacheBillingModePassthrough
-	disableCacheBillingModeSSE
-	disableCacheBillingModeJSON
+	usageResponseModeUndecided usageResponseWriterMode = iota
+	usageResponseModePassthrough
+	usageResponseModeSSE
+	usageResponseModeJSON
 )
 
-type disableCacheBillingResponseWriter struct {
+type usageResponseWriter struct {
 	gin.ResponseWriter
-	format CacheBillingUsageFormat
+	rewriteJSON func([]byte) []byte
 
 	headerDecided bool
-	mode          disableCacheBillingWriterMode
+	mode          usageResponseWriterMode
 	statusCode    int
 	written       bool
 	writtenSize   int
@@ -518,13 +524,49 @@ type disableCacheBillingResponseWriter struct {
 // 调用方必须在转发结束后立即调用返回的 finish 函数（不可延后到 failover 之后）。
 // 未开启时直接返回空操作，零开销。
 func WrapDisableCacheBillingResponseWriter(c *gin.Context, enabled bool, format CacheBillingUsageFormat) func() {
-	if !enabled || c == nil || c.Writer == nil {
+	if !enabled {
+		return func() {}
+	}
+	return wrapUsageResponseWriter(c, func(payload []byte) []byte {
+		return RewriteDisableCacheBillingUsageJSON(format, payload)
+	})
+}
+
+// WrapAccountUsageResponseWriter applies account policies only to the client
+// response. ForwardResult usage remains available unchanged to billing and
+// upstream statistics. Finish must run before the next failover attempt.
+func WrapAccountUsageResponseWriter(c *gin.Context, account *Account, disableCache bool, format CacheBillingUsageFormat) func() {
+	return wrapUsageResponseWriter(c, newAccountUsageJSONRewriter(account, disableCache, format))
+}
+
+// Snapshot the selected account's policy once per HTTP attempt or WS session.
+// Cache normalization precedes scaling, so both policies use the same client
+// input-token representation. A nil callback keeps inactive paths unwrapped.
+func newAccountUsageJSONRewriter(account *Account, disableCache bool, format CacheBillingUsageFormat) func([]byte) []byte {
+	config := account.DownstreamTokenScaling()
+	scale := config.Enabled && (config.InputMultiplier > 1 || config.OutputMultiplier > 1)
+	if !disableCache && !scale {
+		return nil
+	}
+	return func(payload []byte) []byte {
+		if disableCache {
+			payload = RewriteDisableCacheBillingUsageJSON(format, payload)
+		}
+		if scale {
+			payload = RewriteDownstreamTokenScalingUsageJSON(config, format, payload)
+		}
+		return payload
+	}
+}
+
+func wrapUsageResponseWriter(c *gin.Context, rewriteJSON func([]byte) []byte) func() {
+	if rewriteJSON == nil || c == nil || c.Writer == nil {
 		return func() {}
 	}
 	original := c.Writer
-	wrapped := &disableCacheBillingResponseWriter{
+	wrapped := &usageResponseWriter{
 		ResponseWriter: original,
-		format:         format,
+		rewriteJSON:    rewriteJSON,
 	}
 	c.Writer = wrapped
 	finished := false
@@ -533,14 +575,14 @@ func WrapDisableCacheBillingResponseWriter(c *gin.Context, enabled bool, format 
 			return
 		}
 		finished = true
-		if current, ok := c.Writer.(*disableCacheBillingResponseWriter); ok && current == wrapped {
+		if current, ok := c.Writer.(*usageResponseWriter); ok && current == wrapped {
 			c.Writer = original
 		}
 		wrapped.finish()
 	}
 }
 
-func (w *disableCacheBillingResponseWriter) WriteHeader(code int) {
+func (w *usageResponseWriter) WriteHeader(code int) {
 	if w.headerDecided {
 		return
 	}
@@ -552,33 +594,33 @@ func (w *disableCacheBillingResponseWriter) WriteHeader(code int) {
 		ct := strings.ToLower(strings.TrimSpace(w.Header().Get("Content-Type")))
 		if ce == "" || ce == "identity" {
 			if strings.Contains(ct, "text/event-stream") {
-				w.mode = disableCacheBillingModeSSE
+				w.mode = usageResponseModeSSE
 				w.Header().Del("Content-Length")
 				w.ResponseWriter.WriteHeader(code)
 				return
 			}
 			if strings.Contains(ct, "application/json") || strings.Contains(ct, "+json") {
-				w.mode = disableCacheBillingModeJSON
+				w.mode = usageResponseModeJSON
 				w.Header().Del("Content-Length")
 				return
 			}
 		}
 	}
 
-	w.mode = disableCacheBillingModePassthrough
+	w.mode = usageResponseModePassthrough
 	w.ResponseWriter.WriteHeader(code)
 }
 
-func (w *disableCacheBillingResponseWriter) WriteHeaderNow() {
+func (w *usageResponseWriter) WriteHeaderNow() {
 	if !w.headerDecided {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.mode != disableCacheBillingModeJSON {
+	if w.mode != usageResponseModeJSON {
 		w.ResponseWriter.WriteHeaderNow()
 	}
 }
 
-func (w *disableCacheBillingResponseWriter) Write(data []byte) (int, error) {
+func (w *usageResponseWriter) Write(data []byte) (int, error) {
 	if !w.headerDecided {
 		w.WriteHeader(http.StatusOK)
 	}
@@ -588,11 +630,11 @@ func (w *disableCacheBillingResponseWriter) Write(data []byte) (int, error) {
 	w.written = true
 
 	switch w.mode {
-	case disableCacheBillingModeJSON:
+	case usageResponseModeJSON:
 		n, err := w.jsonBuf.Write(data)
 		w.writtenSize += n
 		return n, err
-	case disableCacheBillingModeSSE:
+	case usageResponseModeSSE:
 		if err := w.writeSSE(data); err != nil {
 			return 0, err
 		}
@@ -605,11 +647,11 @@ func (w *disableCacheBillingResponseWriter) Write(data []byte) (int, error) {
 	}
 }
 
-func (w *disableCacheBillingResponseWriter) WriteString(s string) (int, error) {
+func (w *usageResponseWriter) WriteString(s string) (int, error) {
 	return w.Write([]byte(s))
 }
 
-func (w *disableCacheBillingResponseWriter) writeSSE(data []byte) error {
+func (w *usageResponseWriter) writeSSE(data []byte) error {
 	if w.sseLineBuf.Len() == 0 {
 		rem := data
 		for len(rem) > 0 {
@@ -620,7 +662,7 @@ func (w *disableCacheBillingResponseWriter) writeSSE(data []byte) error {
 			}
 			line := rem[:idx+1]
 			rem = rem[idx+1:]
-			rewritten := rewriteDisableCacheBillingSSELine(w.format, line)
+			rewritten := rewriteUsageSSELine(w.rewriteJSON, line)
 			if _, err := w.ResponseWriter.Write(rewritten); err != nil {
 				return err
 			}
@@ -638,7 +680,7 @@ func (w *disableCacheBillingResponseWriter) writeSSE(data []byte) error {
 		}
 		line := buf[consumed : consumed+idx+1]
 		consumed += idx + 1
-		rewritten := rewriteDisableCacheBillingSSELine(w.format, line)
+		rewritten := rewriteUsageSSELine(w.rewriteJSON, line)
 		if _, err := w.ResponseWriter.Write(rewritten); err != nil {
 			w.sseLineBuf.Next(consumed)
 			return err
@@ -650,55 +692,55 @@ func (w *disableCacheBillingResponseWriter) writeSSE(data []byte) error {
 	return nil
 }
 
-func (w *disableCacheBillingResponseWriter) Flush() {
-	if w.mode == disableCacheBillingModeJSON {
+func (w *usageResponseWriter) Flush() {
+	if w.mode == usageResponseModeJSON {
 		return
 	}
 	w.ResponseWriter.Flush()
 }
 
-func (w *disableCacheBillingResponseWriter) Status() int {
+func (w *usageResponseWriter) Status() int {
 	if w.headerDecided {
 		return w.statusCode
 	}
 	return w.ResponseWriter.Status()
 }
 
-func (w *disableCacheBillingResponseWriter) Size() int {
-	if w.mode == disableCacheBillingModeJSON && w.written {
+func (w *usageResponseWriter) Size() int {
+	if w.mode == usageResponseModeJSON && w.written {
 		return w.writtenSize
 	}
-	if w.mode == disableCacheBillingModeSSE && w.sseLineBuf.Len() > 0 {
+	if w.mode == usageResponseModeSSE && w.sseLineBuf.Len() > 0 {
 		return max(w.ResponseWriter.Size(), 0) + w.sseLineBuf.Len()
 	}
 	return w.ResponseWriter.Size()
 }
 
-func (w *disableCacheBillingResponseWriter) Written() bool {
+func (w *usageResponseWriter) Written() bool {
 	if w.written {
 		return true
 	}
 	return w.ResponseWriter.Written()
 }
 
-func (w *disableCacheBillingResponseWriter) Unwrap() http.ResponseWriter {
+func (w *usageResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-func (w *disableCacheBillingResponseWriter) finish() {
+func (w *usageResponseWriter) finish() {
 	switch w.mode {
-	case disableCacheBillingModeSSE:
+	case usageResponseModeSSE:
 		if w.sseLineBuf.Len() > 0 {
-			rewritten := rewriteDisableCacheBillingSSELine(w.format, w.sseLineBuf.Bytes())
+			rewritten := rewriteUsageSSELine(w.rewriteJSON, w.sseLineBuf.Bytes())
 			w.sseLineBuf.Reset()
 			_, _ = w.ResponseWriter.Write(rewritten)
 			w.ResponseWriter.Flush()
 		}
-	case disableCacheBillingModeJSON:
+	case usageResponseModeJSON:
 		if !w.headerDecided {
 			return
 		}
-		rewritten := RewriteDisableCacheBillingUsageJSON(w.format, w.jsonBuf.Bytes())
+		rewritten := w.rewriteJSON(w.jsonBuf.Bytes())
 		w.jsonBuf.Reset()
 		w.ResponseWriter.Header().Del("Content-Length")
 		w.ResponseWriter.WriteHeader(w.statusCode)

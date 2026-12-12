@@ -460,7 +460,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			if sessionHash != "" {
 				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionHash)
 			}
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.geminiCompatService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody)
 			finishDisableCacheWriter()
 		} else if shouldUseAntigravityCompat(account) {
@@ -472,7 +472,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			}
 			setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.antigravityGatewayService.ForwardAsChatCompletions(attemptCtx, c, account, forwardBody, parsedReq)
 			finishDisableCacheWriter()
 		} else if compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) && compositePoolAccountDelegatesChatCompletionsToOpenAI(account) {
@@ -480,7 +480,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			//（零转换，adaptive 账号由该链直转供应商原生 CC 端点），响应写回与
 			// failover 错误信封都由该链完成，错误信封已是 OpenAI CC 风格，不再二次
 			// 包装。defaultMappedModel 传 ""，与 OpenAI handler CC 路径一致。
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			openAIResult, delegateErr := h.openAIGatewayService.ForwardAsChatCompletions(
 				attemptCtx, c, account, forwardBody, poolPromptCacheKey, "")
 			finishDisableCacheWriter()
@@ -489,7 +489,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			result = adaptOpenAIForwardResultToForwardResult(openAIResult)
 			err = delegateErr
 		} else {
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(c, disableCacheBilling, service.CacheBillingFormatOpenAI)
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.gatewayService.ForwardAsChatCompletions(attemptCtx, c, account, forwardBody, parsedReq)
 			finishDisableCacheWriter()
 		}

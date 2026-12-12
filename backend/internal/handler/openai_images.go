@@ -268,7 +268,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			defer service.WrapDisableCacheBillingResponseWriter(c, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatOpenAI)()
+			defer service.WrapAccountUsageResponseWriter(c, account, account.IsCacheBillingDisabledInGroup(apiKey.GroupID), service.CacheBillingFormatOpenAI)()
 			return h.gatewayService.ForwardImages(requestCtx, c, account, body, parsed, channelMapping.MappedModel)
 		}()
 		forwardDurationMs := time.Since(forwardStart).Milliseconds()

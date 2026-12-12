@@ -293,6 +293,21 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		applyDisableCacheBillingToOpenAIUsage(&result.Usage)
 	}
 
+	// 快照原始（未倍率放大）用量，供账号真实成本/利润统计与账号配额使用；
+	// 再对客户使用记录和计费应用账号下游 Token 阈值倍率，使其与返回下游的 usage 保持一致。
+	// 在浅拷贝上应用缩放，避免修改调用方持有的 input.Result 或在重试时重复放大。
+	rawUsage := result.Usage
+	rawTokens := rawUsage.billingUsageTokens()
+	var tokenScalingApplied bool
+	if !input.CyberBlocked {
+		scaledResult := *result
+		scalingMode := resolveDownstreamTokenScalingBillingMode(input.InboundEndpoint, true)
+		tokenScalingApplied = applyDownstreamTokenScalingToOpenAIUsage(account.DownstreamTokenScaling(), scalingMode, &scaledResult.Usage)
+		if tokenScalingApplied {
+			result = &scaledResult
+		}
+	}
+
 	// OpenAI input_tokens 是总输入，包含缓存读取和缓存写入明细。
 	// 将三类 token 拆成互斥桶，避免缓存写入同时按普通输入和 cache_write 重复计费。
 	tokens := result.Usage.billingUsageTokens()
@@ -418,6 +433,29 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 				billingModels = responseModels
 				cost = responseCost
 			}
+		}
+	}
+
+	var rawTotalCost float64
+	if tokenScalingApplied {
+		rawResult := *result
+		rawResult.Usage = rawUsage
+		if rawCost, rawErr := s.calculateOpenAIRecordUsageCost(
+			ctx,
+			&rawResult,
+			apiKey,
+			billingModels,
+			multiplier,
+			imageMultiplier,
+			videoMultiplier,
+			baseMultiplier,
+			rawTokens,
+			serviceTier,
+			longContextBillingGate,
+			modelLongContextExempt,
+			pricingAt,
+		); rawErr == nil && rawCost != nil {
+			rawTotalCost = rawCost.TotalCost
 		}
 	}
 
@@ -609,12 +647,24 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）
+	statsTokens := tokens
+	statsTotalCost := cost.TotalCost
+	if tokenScalingApplied {
+		statsTokens = rawTokens
+		statsTotalCost = rawTotalCost
+	}
 	if apiKey.GroupID != nil {
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
-			tokens, cost.TotalCost, pricingAt,
+			statsTokens, statsTotalCost, pricingAt,
 			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt, 1,
 		)
+	}
+	if tokenScalingApplied && usageLog.AccountStatsCost == nil {
+		// 避免 SQL COALESCE(account_stats_cost, total_cost) 回落到放大后的客户 total_cost，
+		// 确保账号真实成本与利润统计保持原始用量口径。
+		fallbackStatsCost := rawTotalCost
+		usageLog.AccountStatsCost = &fallbackStatsCost
 	}
 
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
@@ -625,6 +675,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		return nil
 	}
 
+	var accountQuotaTotalCost *float64
+	if tokenScalingApplied {
+		accountQuotaTotalCost = &rawTotalCost
+	}
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
 		Cost:                       cost,
 		User:                       user,
@@ -634,6 +688,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		RequestPayloadHash:         resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
 		IsSubscriptionBill:         isSubscriptionBilling && !simpleModeKeyRateLimitOnly,
 		AccountRateMultiplier:      accountRateMultiplier,
+		AccountQuotaTotalCost:      accountQuotaTotalCost,
 		APIKeyService:              input.APIKeyService,
 		Platform:                   quotaPlatform,
 		SimpleModeKeyRateLimitOnly: simpleModeKeyRateLimitOnly,

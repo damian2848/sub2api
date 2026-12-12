@@ -249,7 +249,9 @@ func (h *GatewayHandler) SystemOne(c *gin.Context) {
 			return
 		}
 
+		finishUsageWriter := service.WrapAccountUsageResponseWriter(c, account, false, service.CacheBillingFormatAnthropic)
 		c.Data(result.StatusCode, result.ContentType, result.Body)
+		finishUsageWriter()
 		h.recordSystemOneUsage(c, apiKey, account, subscription, channelMapping, model, body, result, subject.UserID, pricingAt)
 		return
 	}

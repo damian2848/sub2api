@@ -97,6 +97,9 @@ const OAuthAuthorizationFlowStub = defineComponent({
     initialInputMethod: String,
   },
   data: () => ({ inputMethod: 'manual' }),
+  setup(_, { expose }) {
+    expose({ reset: () => undefined })
+  },
   emits: ['import-codex-session', 'import-codex-pat', 'validate-refresh-token'],
   template: `
     <div>
@@ -996,6 +999,12 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       await label.get('input').setValue(true)
     }
     await wrapper.get('[data-testid="upstream-request-id-header"]').setValue('x-trace-id')
+    const scalingToggle = wrapper.get('[data-testid="downstream-token-scaling"] [role="switch"]')
+    await scalingToggle.trigger('click')
+    await wrapper.get('[data-testid="downstream-input-threshold"]').setValue('10')
+    await wrapper.get('[data-testid="downstream-input-multiplier"]').setValue('2.5')
+    await wrapper.get('[data-testid="downstream-output-threshold"]').setValue('20')
+    await wrapper.get('[data-testid="downstream-output-multiplier"]').setValue('3')
     await wrapper.get('#create-account-form').trigger('submit.prevent')
     await flushPromises()
     wrapper.getComponent(OAuthAuthorizationFlowStub).vm.$emit('validate-refresh-token', 'test-one\ntest-two')
@@ -1007,8 +1016,19 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
         mixed_scheduling: true,
         allow_overages: true,
         upstream_request_id_header: 'x-trace-id',
+        downstream_token_scaling: {
+          enabled: true,
+          input_threshold: 10,
+          input_multiplier: 2.5,
+          output_threshold: 20,
+          output_multiplier: 3,
+        },
       })
     }
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="downstream-token-scaling"] [role="switch"]').attributes('aria-checked')).toBe('false')
     wrapper.unmount()
   })
 

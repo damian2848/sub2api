@@ -509,8 +509,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(
 				c,
+				account,
 				account.IsCacheBillingDisabledInGroup(apiKey.GroupID),
 				service.CacheBillingFormatAnthropic,
 			)
@@ -1098,8 +1099,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			canCrossFamilyDispatch := compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey)
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
-			finishDisableCacheWriter := service.WrapDisableCacheBillingResponseWriter(
+			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(
 				c,
+				account,
 				disableCacheBilling,
 				service.CacheBillingFormatAnthropic,
 			)

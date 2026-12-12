@@ -3402,6 +3402,7 @@
         :platform="account?.platform"
         :account-id="account?.id"
       />
+      <DownstreamTokenScalingSettings v-model="downstreamTokenScaling" />
 
     </form>
 
@@ -3495,6 +3496,8 @@ import {
   type OpenAIImageSizeTier
 } from '@/components/account/openaiImageSizeTiers'
 import Toggle from '@/components/common/Toggle.vue'
+import DownstreamTokenScalingSettings from '@/components/account/DownstreamTokenScalingSettings.vue'
+import { readDownstreamTokenScaling, mergeDownstreamTokenScaling, type DownstreamTokenScaling } from '@/components/account/downstreamTokenScaling'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
@@ -4629,6 +4632,7 @@ const form = reactive({
   group_ids: [] as number[],
   expires_at: null as number | null
 })
+const downstreamTokenScaling = ref<DownstreamTokenScaling>(readDownstreamTokenScaling(props.account?.extra))
 
 const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
   upstreamBillingRateSyncEnabled.value = enabled
@@ -4736,6 +4740,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   if (!newAccount) {
     return
   }
+  downstreamTokenScaling.value = readDownstreamTokenScaling(newAccount.extra)
   // 进入回填窗口：抑制 CN 模式/协议 watcher 联动重置 base_url（见 syncingForm 注释）。
   syncingForm.value = true
   void nextTick(() => {
@@ -5793,6 +5798,10 @@ const persistGrokMediaEligibility = async (accountID: number, updatedAccount: Ac
 const submitUpdateAccount = async (accountID: number, updatePayload: Record<string, unknown>) => {
   submitting.value = true
   try {
+    const payloadExtra = (updatePayload.extra as Record<string, unknown> | undefined) ?? (props.account?.extra as Record<string, unknown> | undefined)
+    const scaledExtra = mergeDownstreamTokenScaling(payloadExtra, downstreamTokenScaling.value)
+    if (!scaledExtra) throw new Error(t('admin.accounts.downstreamTokenScaling.invalid'))
+    updatePayload.extra = scaledExtra
     let updatedAccount = await adminAPI.accounts.update(accountID, withAntigravityConfirmFlag(updatePayload))
     updatedAccount = await persistGrokMediaEligibility(accountID, updatedAccount)
     appStore.showSuccess(t('admin.accounts.accountUpdated'))

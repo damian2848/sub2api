@@ -123,6 +123,15 @@ export default {
       title: 'Account Management',
       description: 'Manage AI platform accounts and credentials',
       createAccount: 'Create Account',
+      downstreamTokenScaling: {
+        title: 'Downstream token threshold scaling',
+        hint: 'Applies consistently to downstream response usage, Sub2API user usage logs, and customer billing. Each request must strictly exceed its threshold; matching counts are multiplied and rounded up. Cache/reasoning details, account real cost/profit stats, and account quota stay based on raw usage. Claude input threshold excludes cache.',
+        inputThreshold: 'Input token threshold (0–1e12)',
+        inputMultiplier: 'Input multiplier (1–100)',
+        outputThreshold: 'Output token threshold (0–1e12)',
+        outputMultiplier: 'Output multiplier (1–100)',
+        invalid: 'Enter valid integer thresholds (0–1e12) and multipliers (1–100).'
+      },
       autoRefresh: 'Auto Refresh',
       enableAutoRefresh: 'Enable auto refresh',
       refreshInterval5s: '5 seconds',
