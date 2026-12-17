@@ -108,6 +108,13 @@ func claudeTestPayloadForContext(ctx context.Context, modelID string) (map[strin
 	return createTestPayload(modelID)
 }
 
+func claudeAccountTestPayloadForContext(ctx context.Context, account *Account, modelID string) (map[string]any, error) {
+	if opts, ok := pelicanTestOptionsFromContext(ctx); ok && strings.TrimSpace(opts.prompt) != "" {
+		return createPelicanClaudePayload(modelID, opts.prompt, opts.reasoningEffort)
+	}
+	return createClaudeAccountTestPayload(account, modelID)
+}
+
 func openAITestPayloadForContext(ctx context.Context, modelID string, isOAuth bool) map[string]any {
 	if opts, ok := pelicanTestOptionsFromContext(ctx); ok && strings.TrimSpace(opts.prompt) != "" {
 		return createPelicanOpenAIPayload(modelID, isOAuth, opts.prompt, opts.reasoningEffort)

@@ -2136,6 +2136,12 @@ const executeCcsImport = (row: ApiKey, app: CcSwitchAppId, clientType?: CcSwitch
 
 const handleCcsClientSelect = (app: CcSwitchAppId) => {
   if (app === 'codex') {
+    if (pendingCcsRow.value?.group?.platform === 'composite') {
+      const row = pendingCcsRow.value
+      closeCcsClientSelect()
+      if (row) executeCcsImport(row, 'codex', 'codex-http')
+      return
+    }
     selectingCodexTransport.value = true
     return
   }

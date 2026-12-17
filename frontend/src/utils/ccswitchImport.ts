@@ -207,7 +207,13 @@ export function resolveCcSwitchImportConfig(
       ? clientType === 'gemini'
         ? 'gemini'
         : 'claude'
-      : getDefaultCcSwitchApp(effectivePlatform))
+      : effectivePlatform === 'composite'
+        ? clientType === 'gemini'
+          ? 'gemini'
+          : clientType === 'codex-http' || clientType === 'codex-websocket'
+            ? 'codex'
+            : 'claude'
+        : getDefaultCcSwitchApp(effectivePlatform))
 
   const model = resolveDefaultModel(targetApp, platform)
 

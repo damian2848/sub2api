@@ -352,6 +352,50 @@ describe('user KeysView column settings', () => {
   })
 
   it.each([
+    { app: 'claude' },
+    { app: 'codex' },
+    { app: 'gemini' },
+  ])('imports a composite key to CC Switch as $app', async ({ app }) => {
+    listKeys.mockResolvedValueOnce({
+      items: [{ ...createApiKey(), group_id: 1, group: { id: 1, name: 'Composite group', platform: 'composite' } }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    const wrapper = await mountView()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+
+    try {
+      await getButtonByText(wrapper, 'keys.importToCcSwitch').trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+      expect(open).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-ccs-app="claude"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ccs-app="codex"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ccs-app="gemini"]').exists()).toBe(true)
+
+      await wrapper.get(`[data-ccs-app="${app}"]`).trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(open).toHaveBeenCalledTimes(1)
+      const params = new URL(open.mock.calls[0][0] as string).searchParams
+      expect(params.get('app')).toBe(app)
+
+      if (app === 'claude' || app === 'gemini') {
+        expect(params.get('endpoint')).toBe(window.location.origin)
+        expect(params.has('config')).toBe(false)
+      } else {
+        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
+        const [, provider] = config.split('[model_providers.sub2api]\n')
+        expect(provider).toContain('\nsupports_websockets = false\n')
+        expect(provider).toContain(`base_url = "${window.location.origin}"`)
+      }
+    } finally {
+      open.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
     { initialStatus: 'quota_exhausted', status: 'active', formStatus: 'active' },
     { initialStatus: 'inactive', status: 'inactive', formStatus: 'inactive' },
     { initialStatus: 'active', status: 'active', formStatus: 'inactive' },
