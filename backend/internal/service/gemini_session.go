@@ -16,6 +16,9 @@ import (
 // geminiContentSessionSeedPrefix 区分 Gemini 内容派生的会话种子与其他来源的种子。
 const geminiContentSessionSeedPrefix = "gemini_cs_"
 
+// geminiCompatContentSessionSeedPrefix 区分 Gemini 兼容协议（CC/Messages/Responses）内容派生的会话种子。
+const geminiCompatContentSessionSeedPrefix = "gemini_compat_cs_"
+
 // GenerateGeminiContentSessionHash 生成 Gemini 原生请求的内容粘性会话哈希。
 // 种子由 API Key、模型、tools、systemInstruction 与第一条 user contents 的 parts 组成，
 // 后四项的取法与 OpenAI 内容兜底（deriveOpenAIContentSessionSeed）一致，API Key 用于隔离租户。
@@ -57,6 +60,249 @@ func GenerateGeminiContentSessionHash(apiKeyID int64, model string, body []byte)
 	_, _ = d.WriteString("|first_user=")
 	_, _ = d.WriteString(normalizeCompatSeedJSON(json.RawMessage(firstUserParts.Raw)))
 	return fmt.Sprintf("%016x", d.Sum64())
+}
+
+// GenerateGeminiCompatSessionHash 为经由 Gemini 兼容链转发的请求（chat_completions / messages / responses）
+// 生成跨轮稳定的会话标识，供粘性选号与 pool_mode 上游 X-Session-ID 亲和复用。
+// 优先级：
+//  1. 请求体显式跨轮会话键：prompt_cache_key（OpenAI Chat/Responses）或 metadata.user_id 中的 session_xxx（Anthropic）。
+//  2. 稳定内容锚点：API Key + 模型 + tools/functions（忽略 cache_control）+ instructions/system/前导 system/developer + 首条有效 user 消息。
+//  3. 无首条 user 锚点时回退到 previous_response_id（如有），否则返回空串。
+func GenerateGeminiCompatSessionHash(
+	apiKeyID int64,
+	model string,
+	protocol string,
+	body []byte,
+	parsedReq *ParsedRequest,
+) string {
+	if protocol == "gemini_native" {
+		return GenerateGeminiContentSessionHash(apiKeyID, model, body)
+	}
+
+	if len(body) > 0 {
+		if key := strings.TrimSpace(openAIRequestPayloadView(body).Get("prompt_cache_key").String()); key != "" {
+			return key
+		}
+	}
+
+	metadataUID := ""
+	if parsedReq != nil && parsedReq.MetadataUserID != "" {
+		metadataUID = parsedReq.MetadataUserID
+	} else if len(body) > 0 {
+		metadataUID = strings.TrimSpace(parseRawJSONView(body).Get("metadata.user_id").String())
+	}
+	if metadataUID != "" {
+		if uid := ParseMetadataUserID(metadataUID); uid != nil && uid.SessionID != "" {
+			return uid.SessionID
+		}
+	}
+
+	if len(body) == 0 {
+		return ""
+	}
+
+	root := parseRawJSONView(body)
+	if !root.IsObject() {
+		return ""
+	}
+
+	var leadingSystems []string
+	var firstUser string
+
+	if instr := strings.TrimSpace(root.Get("instructions").String()); instr != "" {
+		leadingSystems = append(leadingSystems, "text:"+instr)
+	}
+	if sys := root.Get("system"); sys.Exists() {
+		if norm := normalizeStableCompatContent(sys); norm != "" {
+			leadingSystems = append(leadingSystems, norm)
+		}
+	}
+
+	if msgs := root.Get("messages"); msgs.Exists() && msgs.IsArray() {
+		systemPrefixOpen := true
+		msgs.ForEach(func(_, msg gjson.Result) bool {
+			if !msg.IsObject() {
+				return true
+			}
+			role := strings.ToLower(strings.TrimSpace(msg.Get("role").String()))
+			switch role {
+			case "system", "developer":
+				if systemPrefixOpen {
+					if norm := normalizeStableCompatContent(msg.Get("content")); norm != "" {
+						leadingSystems = append(leadingSystems, norm)
+					}
+				}
+			case "user":
+				systemPrefixOpen = false
+				if norm := normalizeStableCompatContent(msg.Get("content")); norm != "" {
+					firstUser = norm
+					return false
+				}
+			default:
+				systemPrefixOpen = false
+			}
+			return true
+		})
+	} else if inp := root.Get("input"); inp.Exists() {
+		if inp.Type == gjson.String {
+			if s := strings.TrimSpace(inp.String()); s != "" {
+				firstUser = "text:" + s
+			}
+		} else if inp.IsArray() {
+			systemPrefixOpen := true
+			inp.ForEach(func(_, item gjson.Result) bool {
+				if item.Type == gjson.String {
+					systemPrefixOpen = false
+					if s := strings.TrimSpace(item.String()); s != "" {
+						firstUser = "text:" + s
+						return false
+					}
+					return true
+				}
+				if !item.IsObject() {
+					return true
+				}
+				role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
+				switch role {
+				case "system", "developer":
+					if systemPrefixOpen {
+						if norm := normalizeStableCompatContent(item.Get("content")); norm != "" {
+							leadingSystems = append(leadingSystems, norm)
+						}
+					}
+				case "user":
+					systemPrefixOpen = false
+					if norm := normalizeStableCompatContent(item.Get("content")); norm != "" {
+						firstUser = norm
+						return false
+					}
+				default:
+					systemPrefixOpen = false
+					if strings.EqualFold(strings.TrimSpace(item.Get("type").String()), "input_text") {
+						if s := strings.TrimSpace(item.Get("text").String()); s != "" {
+							firstUser = "text:" + s
+							return false
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+
+	if firstUser == "" {
+		if prevID := strings.TrimSpace(root.Get("previous_response_id").String()); prevID != "" {
+			return prevID
+		}
+		return ""
+	}
+
+	resolvedModel := strings.TrimSpace(model)
+	if resolvedModel == "" {
+		resolvedModel = strings.TrimSpace(root.Get("model").String())
+	}
+
+	d := xxhash.New()
+	_, _ = d.WriteString(geminiCompatContentSessionSeedPrefix)
+	_, _ = d.WriteString("key=")
+	_, _ = d.WriteString(strconv.FormatInt(apiKeyID, 10))
+	if resolvedModel != "" {
+		_, _ = d.WriteString("|model=")
+		_, _ = d.WriteString(resolvedModel)
+	}
+	if tools := root.Get("tools"); tools.IsArray() {
+		if normalized, ok := normalizeStableCompatJSONArray(tools); ok {
+			_, _ = d.WriteString("|tools=")
+			_, _ = d.WriteString(normalized)
+		}
+	}
+	if funcs := root.Get("functions"); funcs.IsArray() {
+		if normalized, ok := normalizeStableCompatJSONArray(funcs); ok {
+			_, _ = d.WriteString("|functions=")
+			_, _ = d.WriteString(normalized)
+		}
+	}
+	for _, sys := range leadingSystems {
+		_, _ = d.WriteString("|system=")
+		_, _ = d.WriteString(sys)
+	}
+	_, _ = d.WriteString("|first_user=")
+	_, _ = d.WriteString(firstUser)
+	return fmt.Sprintf("%016x", d.Sum64())
+}
+
+// normalizeStableCompatJSONArray normalizes a non-empty JSON array while stripping
+// ephemeral cache_control markers on top-level entries so moving breakpoints do not
+// rotate the session hash across turns.
+func normalizeStableCompatJSONArray(value gjson.Result) (string, bool) {
+	if !value.Exists() || !value.IsArray() {
+		return "", false
+	}
+	if !strings.Contains(value.Raw, "cache_control") {
+		return normalizeNonEmptyCompatSeedJSON(value)
+	}
+	var arr []any
+	if err := json.Unmarshal([]byte(value.Raw), &arr); err != nil || len(arr) == 0 {
+		return normalizeNonEmptyCompatSeedJSON(value)
+	}
+	for _, item := range arr {
+		if obj, ok := item.(map[string]any); ok {
+			delete(obj, "cache_control")
+		}
+	}
+	out, err := json.Marshal(arr)
+	if err != nil || len(out) == 0 || string(out) == "[]" {
+		return "", false
+	}
+	return string(out), true
+}
+
+// normalizeStableCompatContent normalizes message/system content across string and
+// content-block array encodings (OpenAI Chat, Responses, Anthropic) while ignoring
+// moving cache_control markers.
+func normalizeStableCompatContent(content gjson.Result) string {
+	if !content.Exists() || content.Type == gjson.Null {
+		return ""
+	}
+	if content.Type == gjson.String {
+		if s := strings.TrimSpace(content.String()); s != "" {
+			return "text:" + s
+		}
+		return ""
+	}
+	if !content.IsArray() {
+		if normalized, ok := normalizeNonEmptyCompatSeedJSON(content); ok {
+			return "json:" + normalized
+		}
+		return ""
+	}
+	var textBuf strings.Builder
+	onlyText := true
+	content.ForEach(func(_, part gjson.Result) bool {
+		if part.Type == gjson.String {
+			textBuf.WriteString(part.String())
+			return true
+		}
+		if part.IsObject() {
+			typ := strings.ToLower(strings.TrimSpace(part.Get("type").String()))
+			if typ == "text" || typ == "input_text" || (typ == "" && part.Get("text").Exists()) {
+				textBuf.WriteString(part.Get("text").String())
+				return true
+			}
+		}
+		onlyText = false
+		return false
+	})
+	if onlyText {
+		if s := strings.TrimSpace(textBuf.String()); s != "" {
+			return "text:" + s
+		}
+		return ""
+	}
+	if normalized, ok := normalizeStableCompatJSONArray(content); ok {
+		return "json:" + normalized
+	}
+	return ""
 }
 
 // firstGeminiUserParts 返回第一条 user contents（role 为 user 或省略）的 parts，跳过它之前的

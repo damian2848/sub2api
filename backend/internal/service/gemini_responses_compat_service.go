@@ -120,29 +120,8 @@ func resolveGeminiPoolFallbackSessionHash(
 		return GenerateGeminiContentSessionHash(getAPIKeyIDFromContext(c), model, body)
 	}
 
-	if len(body) > 0 {
-		for _, field := range []string{"prompt_cache_key", "previous_response_id"} {
-			if v := strings.TrimSpace(gjson.GetBytes(body, field).String()); v != "" {
-				return v
-			}
-		}
-	}
-
-	req := parsedReq
-	if req == nil && len(body) > 0 {
-		req, _ = ParseGatewayRequestValidated(NewRequestBodyRef(body), protocol)
-	}
-	if req != nil {
-		if req.SessionContext == nil && c != nil && c.Request != nil {
-			req.SessionContext = &SessionContext{
-				UserAgent: c.GetHeader("User-Agent"),
-				APIKeyID:  getAPIKeyIDFromContext(c),
-			}
-		}
-		var hashGen GatewayService
-		if h := hashGen.GenerateSessionHash(req); h != "" {
-			return h
-		}
+	if stable := GenerateGeminiCompatSessionHash(getAPIKeyIDFromContext(c), model, protocol, body, parsedReq); stable != "" {
+		return stable
 	}
 	return ""
 }

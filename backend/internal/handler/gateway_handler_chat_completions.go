@@ -188,9 +188,17 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	}
 	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
 	groupPlatform := effectiveAPIKeyPlatform(c, apiKey)
+	geminiSessionHash := ""
+	if groupPlatform == service.PlatformGemini {
+		geminiSessionHash = service.GenerateGeminiCompatSessionHash(apiKey.ID, reqModel, "chat_completions", body, parsedReq)
+	}
 	selectionSessionHash := sessionHash
-	if groupPlatform == service.PlatformGemini && selectionSessionHash != "" {
-		selectionSessionHash = "gemini:" + selectionSessionHash
+	if groupPlatform == service.PlatformGemini {
+		if geminiSessionHash != "" {
+			selectionSessionHash = "gemini:" + geminiSessionHash
+		} else if selectionSessionHash != "" {
+			selectionSessionHash = "gemini:" + selectionSessionHash
+		}
 	}
 	// composite 账号池请求状态（B2：generic CC 循环池化）。池激活判定与 generic
 	// 调度器共用同一谓词（ctx 携带候选池且无 resolved 平台）；非池请求 poolDenials
@@ -457,8 +465,15 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			}
 			forwardCtx := attemptCtx
-			if sessionHash != "" {
-				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionHash)
+			compatSessionHash := geminiSessionHash
+			if compatSessionHash == "" {
+				compatSessionHash = service.GenerateGeminiCompatSessionHash(apiKey.ID, reqModel, "chat_completions", body, parsedReq)
+			}
+			if compatSessionHash == "" {
+				compatSessionHash = sessionHash
+			}
+			if compatSessionHash != "" {
+				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, compatSessionHash)
 			}
 			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.geminiCompatService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody)

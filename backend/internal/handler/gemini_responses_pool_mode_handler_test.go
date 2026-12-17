@@ -285,3 +285,122 @@ func TestGatewayHandlerResponses_GeminiNonPoolRecordsV1BetaUpstreamEndpoint(t *t
 	require.Contains(t, upstream.requests[0].URL.Path, "/v1beta/models/gemini-2.5-flash:generateContent")
 	require.Equal(t, EndpointGeminiModels, GetUpstreamEndpoint(c, service.PlatformGemini))
 }
+
+func TestGatewayHandler_GeminiPoolModeStableSessionIDAcrossTurns(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	poolAccount := &service.Account{
+		ID:          406,
+		Name:        "geminiweb-cache",
+		Platform:    service.PlatformGemini,
+		Type:        service.AccountTypeAPIKey,
+		Status:      service.StatusActive,
+		Schedulable: true,
+		Concurrency: 5,
+		Credentials: map[string]any{
+			"api_key":   "sk-geminiweb",
+			"base_url":  "https://geminiweb.example.com",
+			"pool_mode": true,
+		},
+	}
+
+	geminiOK := `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":5}}`
+	responsesOK := `{"id":"resp_1","object":"response","model":"gemini-4-neon","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":20,"output_tokens":5}}`
+
+	makeReq := func(group *service.Group, path, body string) (*gin.Context, *httptest.ResponseRecorder) {
+		groupID := group.ID
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		ctx := context.WithValue(context.Background(), ctxkey.Group, group)
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		c.Request = req
+		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
+			ID: 7001, UserID: 8001, GroupID: &groupID, Group: group, Status: service.StatusActive,
+			User: &service.User{ID: 8001, Concurrency: 10, Balance: 100},
+		})
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 8001, Concurrency: 10})
+		return c, rec
+	}
+
+	t.Run("chat_completions_keeps_same_X_Session_ID", func(t *testing.T) {
+		upstream := &geminiPoolHandlerUpstream{
+			responder: func(_ int, _ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(geminiOK)),
+				}, nil
+			},
+		}
+		h, group := setupGeminiResponsesHandlerTest(t, []*service.Account{poolAccount}, upstream)
+
+		c1, rec1 := makeReq(group, "/v1/chat/completions", `{"model":"gemini-4-neon","stream":false,"messages":[{"role":"system","content":"Be concise."},{"role":"user","content":"Turn one"}]}`)
+		h.ChatCompletions(c1)
+		require.Equal(t, http.StatusOK, rec1.Code)
+
+		c2, rec2 := makeReq(group, "/v1/chat/completions", `{"model":"gemini-4-neon","stream":false,"messages":[{"role":"system","content":"Be concise."},{"role":"user","content":"Turn one"},{"role":"assistant","content":"ok"},{"role":"user","content":"Turn two"}]}`)
+		h.ChatCompletions(c2)
+		require.Equal(t, http.StatusOK, rec2.Code)
+
+		require.Len(t, upstream.requests, 2)
+		s1 := upstream.requests[0].Header.Get("X-Session-ID")
+		s2 := upstream.requests[1].Header.Get("X-Session-ID")
+		require.NotEmpty(t, s1)
+		require.Equal(t, s1, s2, "Chat Completions multi-turn X-Session-ID must remain stable")
+	})
+
+	t.Run("messages_keeps_same_X_Session_ID", func(t *testing.T) {
+		upstream := &geminiPoolHandlerUpstream{
+			responder: func(_ int, _ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(geminiOK)),
+				}, nil
+			},
+		}
+		h, group := setupGeminiResponsesHandlerTest(t, []*service.Account{poolAccount}, upstream)
+
+		c1, rec1 := makeReq(group, "/v1/messages", `{"model":"gemini-4-neon","max_tokens":64,"system":[{"type":"text","text":"Sys","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"Turn one"}]}`)
+		h.Messages(c1)
+		require.Equal(t, http.StatusOK, rec1.Code)
+
+		c2, rec2 := makeReq(group, "/v1/messages", `{"model":"gemini-4-neon","max_tokens":64,"system":[{"type":"text","text":"Sys"}],"messages":[{"role":"user","content":"Turn one"},{"role":"assistant","content":"ok"},{"role":"user","content":[{"type":"text","text":"Turn two","cache_control":{"type":"ephemeral"}}]}]}`)
+		h.Messages(c2)
+		require.Equal(t, http.StatusOK, rec2.Code)
+
+		require.Len(t, upstream.requests, 2)
+		s1 := upstream.requests[0].Header.Get("X-Session-ID")
+		s2 := upstream.requests[1].Header.Get("X-Session-ID")
+		require.NotEmpty(t, s1)
+		require.Equal(t, s1, s2, "Messages multi-turn X-Session-ID must remain stable")
+	})
+
+	t.Run("responses_keeps_same_X_Session_ID_with_store_false", func(t *testing.T) {
+		upstream := &geminiPoolHandlerUpstream{
+			responder: func(_ int, _ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(responsesOK)),
+				}, nil
+			},
+		}
+		h, group := setupGeminiResponsesHandlerTest(t, []*service.Account{poolAccount}, upstream)
+
+		c1, rec1 := makeReq(group, "/v1/responses", `{"model":"gemini-4-neon","store":false,"stream":false,"instructions":"Be concise","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Turn one"}]}]}`)
+		h.Responses(c1)
+		require.Equal(t, http.StatusOK, rec1.Code)
+
+		c2, rec2 := makeReq(group, "/v1/responses", `{"model":"gemini-4-neon","store":false,"stream":false,"instructions":"Be concise","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Turn one"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"Turn two"}]}]}`)
+		h.Responses(c2)
+		require.Equal(t, http.StatusOK, rec2.Code)
+
+		require.Len(t, upstream.requests, 2)
+		s1 := upstream.requests[0].Header.Get("X-Session-ID")
+		s2 := upstream.requests[1].Header.Get("X-Session-ID")
+		require.NotEmpty(t, s1)
+		require.Equal(t, s1, s2, "Responses multi-turn X-Session-ID must remain stable")
+	})
+}

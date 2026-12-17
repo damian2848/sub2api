@@ -320,9 +320,17 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	} else if apiKey.Group != nil {
 		platform = apiKey.Group.Platform
 	}
+	geminiSessionHash := ""
+	if platform == service.PlatformGemini {
+		geminiSessionHash = service.GenerateGeminiCompatSessionHash(apiKey.ID, reqModel, "messages", body, parsedReq)
+	}
 	sessionKey := sessionHash
-	if platform == service.PlatformGemini && sessionHash != "" {
-		sessionKey = "gemini:" + sessionHash
+	if platform == service.PlatformGemini {
+		if geminiSessionHash != "" {
+			sessionKey = "gemini:" + geminiSessionHash
+		} else if sessionHash != "" {
+			sessionKey = "gemini:" + sessionHash
+		}
 	}
 
 	// 查询粘性会话绑定的账号 ID
@@ -1114,8 +1122,15 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					err = errors.New("gemini compatibility service is not configured")
 				} else {
 					forwardCtx := requestCtx
-					if sessionKey != "" {
-						forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionKey)
+					compatSessionHash := geminiSessionHash
+					if compatSessionHash == "" {
+						compatSessionHash = service.GenerateGeminiCompatSessionHash(apiKey.ID, reqModel, "messages", body, parsedReq)
+					}
+					if compatSessionHash == "" {
+						compatSessionHash = sessionKey
+					}
+					if compatSessionHash != "" {
+						forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, compatSessionHash)
 					}
 					result, err = h.geminiCompatService.Forward(forwardCtx, c, account, attemptBody)
 				}

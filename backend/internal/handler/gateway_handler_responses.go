@@ -202,9 +202,17 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	}
 	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
 	groupPlatform := effectiveAPIKeyPlatform(c, apiKey)
+	geminiSessionHash := ""
+	if groupPlatform == service.PlatformGemini {
+		geminiSessionHash = service.GenerateGeminiCompatSessionHash(apiKey.ID, reqModel, "responses", body, parsedReq)
+	}
 	selectionSessionHash := sessionHash
-	if groupPlatform == service.PlatformGemini && selectionSessionHash != "" {
-		selectionSessionHash = "gemini:" + selectionSessionHash
+	if groupPlatform == service.PlatformGemini {
+		if geminiSessionHash != "" {
+			selectionSessionHash = "gemini:" + geminiSessionHash
+		} else if selectionSessionHash != "" {
+			selectionSessionHash = "gemini:" + selectionSessionHash
+		}
 	}
 	// 记录下游归属，供 Gemini Responses previous_response_id 租户隔离及池委派 OpenAI 续链复用。
 	service.SetOpenAIHTTPResponseOwner(c, subject.UserID, apiKey.ID)
@@ -521,8 +529,15 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				setActualUpstreamEndpoint(c, EndpointGeminiModels)
 			}
 			forwardCtx := attemptCtx
-			if sessionHash != "" {
-				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, sessionHash)
+			compatSessionHash := geminiSessionHash
+			if compatSessionHash == "" {
+				compatSessionHash = service.GenerateGeminiCompatSessionHash(apiKey.ID, reqModel, "responses", body, parsedReq)
+			}
+			if compatSessionHash == "" {
+				compatSessionHash = sessionHash
+			}
+			if compatSessionHash != "" {
+				forwardCtx = service.WithGeminiCompatSessionHash(forwardCtx, compatSessionHash)
 			}
 			finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(c, account, disableCacheBilling, service.CacheBillingFormatOpenAI)
 			result, err = h.geminiCompatService.ForwardAsResponses(forwardCtx, c, account, forwardBody)

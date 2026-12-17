@@ -542,3 +542,57 @@ func TestGenerateGeminiContentSessionHash_EmptyWithoutFirstUserContent(t *testin
 		}
 	}
 }
+
+func TestGenerateGeminiCompatSessionHash_StableAcrossTurnsAllProtocols(t *testing.T) {
+	t.Run("chat_completions_stable_across_turns", func(t *testing.T) {
+		turn1 := []byte(`{"model":"gemini-4-neon","messages":[{"role":"system","content":"Be concise."},{"role":"user","content":"Hello"}]}`)
+		turn2 := []byte(`{"model":"gemini-4-neon","messages":[{"role":"system","content":"Be concise."},{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi!"},{"role":"user","content":"Follow up"}]}`)
+		turn3 := []byte(`{"model":"gemini-4-neon","messages":[{"role":"system","content":"Be concise."},{"role":"user","content":[{"type":"text","text":"Hello"}]},{"role":"assistant","content":"Hi!"},{"role":"system","content":"late reminder"},{"role":"user","content":"Third turn"}]}`)
+		otherConv := []byte(`{"model":"gemini-4-neon","messages":[{"role":"system","content":"Be concise."},{"role":"user","content":"Different first turn"}]}`)
+
+		h1 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "chat_completions", turn1, nil)
+		h2 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "chat_completions", turn2, nil)
+		h3 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "chat_completions", turn3, nil)
+		hOther := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "chat_completions", otherConv, nil)
+		hOtherKey := GenerateGeminiCompatSessionHash(99, "gemini-4-neon", "chat_completions", turn1, nil)
+
+		if h1 == "" {
+			t.Fatal("expected non-empty hash")
+		}
+		if h1 != h2 || h1 != h3 {
+			t.Fatalf("chat_completions hash rotated across turns: h1=%q h2=%q h3=%q", h1, h2, h3)
+		}
+		if h1 == hOther {
+			t.Fatalf("different conversation collided: %q", h1)
+		}
+		if h1 == hOtherKey {
+			t.Fatalf("different API key collided: %q", h1)
+		}
+	})
+
+	t.Run("messages_stable_with_moving_cache_control", func(t *testing.T) {
+		turn1 := []byte(`{"model":"gemini-4-neon","system":[{"type":"text","text":"System prompt","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"lookup","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"Start task","cache_control":{"type":"ephemeral"}}]}]}`)
+		turn2 := []byte(`{"model":"gemini-4-neon","system":[{"type":"text","text":"System prompt"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":[{"type":"text","text":"Start task"}]},{"role":"assistant","content":[{"type":"text","text":"Working"}]},{"role":"user","content":[{"type":"text","text":"Next step","cache_control":{"type":"ephemeral"}}]}]}`)
+
+		h1 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "messages", turn1, nil)
+		h2 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "messages", turn2, nil)
+		if h1 == "" || h1 != h2 {
+			t.Fatalf("messages hash rotated when cache_control moved: h1=%q h2=%q", h1, h2)
+		}
+	})
+
+	t.Run("responses_stable_and_prompt_cache_key_wins", func(t *testing.T) {
+		turn1 := []byte(`{"model":"gemini-4-neon","store":false,"instructions":"Act as mentor","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Explain Go"}]}]}`)
+		turn2 := []byte(`{"model":"gemini-4-neon","store":false,"instructions":"Act as mentor","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Explain Go"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Go is..."}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"More details"}]}]}`)
+		h1 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "responses", turn1, nil)
+		h2 := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "responses", turn2, nil)
+		if h1 == "" || h1 != h2 {
+			t.Fatalf("responses hash rotated across turns: h1=%q h2=%q", h1, h2)
+		}
+
+		withKey := []byte(`{"model":"gemini-4-neon","prompt_cache_key":"my-stable-cache-key","input":"hi"}`)
+		if got := GenerateGeminiCompatSessionHash(42, "gemini-4-neon", "responses", withKey, nil); got != "my-stable-cache-key" {
+			t.Fatalf("prompt_cache_key must take precedence, got %q", got)
+		}
+	})
+}
