@@ -182,12 +182,10 @@ func runMainServer() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Shutting down server...")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := app.Server.Shutdown(ctx); err != nil {
+	signal.Stop(quit)
+	timeout := gracefulShutdownTimeout(os.Getenv("SERVER_GRACEFUL_SHUTDOWN_TIMEOUT"))
+	log.Printf("Shutting down server (HTTP drain timeout: %s)...", timeout)
+	if err := drainHTTPServer(app.Server, timeout); err != nil {
 		log.Printf("Server forced to shutdown: %v", err)
 	}
 

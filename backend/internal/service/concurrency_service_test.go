@@ -193,6 +193,25 @@ func TestCleanupStaleProcessSlots_DelegatesPrefix(t *testing.T) {
 	require.Equal(t, RequestIDPrefix(), cache.cleanupPrefix)
 }
 
+func TestRollingHandoffKeepsLiveSlots(t *testing.T) {
+	for _, tc := range []struct {
+		bridge   string
+		offset   time.Duration
+		preserve bool
+	}{
+		{"1", -time.Hour, true}, {"", time.Hour, true}, {"", -time.Minute, false}, {"", 24 * time.Hour, false},
+	} {
+		t.Setenv("SUB2API_ROLLOUT_BRIDGE", tc.bridge)
+		t.Setenv("SUB2API_PRESERVE_SLOTS_UNTIL", strconv.FormatInt(time.Now().Add(tc.offset).Unix(), 10))
+		cache := &trackingConcurrencyCache{}
+		ProvideConcurrencyService(cache, nil, nil)
+		require.Equal(t, tc.preserve, cache.cleanupPrefix == "")
+		started := false
+		startPrimaryJob(func() { started = true })
+		require.Equal(t, tc.bridge == "", started)
+	}
+}
+
 func TestAcquireAccountSlot_Success(t *testing.T) {
 	cache := &stubConcurrencyCacheForTest{acquireResult: true}
 	svc := NewConcurrencyService(cache)
