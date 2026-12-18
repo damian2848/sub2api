@@ -289,11 +289,13 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	var firstTokenMs *int
 	clientDisconnect := false
 	streamFinished := false
+	var terminalErr error
 	if clientStream {
 		streamRes, err := s.handleOpenAIStreamingResponseFromGemini(ctx, c, resp, startTime, originalModel, account.Type == AccountTypeOAuth, opts)
-		if err != nil {
+		if err != nil && (streamRes == nil || !streamRes.usage.hasObservedTokens()) {
 			return nil, err
 		}
+		terminalErr = err
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
@@ -335,7 +337,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		imageCount = 1
 	}
 	// 客户端在收到结束分片前断开时只计已送达的图片：Chat 流不向客户端转发图片。
-	if clientDisconnect && !streamFinished {
+	if terminalErr != nil || (clientDisconnect && !streamFinished) {
 		imageCount = 0
 	}
 
@@ -356,7 +358,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		ClientDisconnect: clientDisconnect,
 
 		UpstreamPriceMultiplier: VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, nil
+	}, terminalErr
 }
 
 func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestFuncWithSession(
@@ -615,13 +617,30 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	var usage ClaudeUsage
 	var firstTokenMs *int
 	firstChunk := true
-	finishReason := ""
+	var terminal geminiCompatTerminal
+	if opts.protocol == geminiOpenAIProtocolResponses {
+		defer terminal.log(c, "responses")
+	} else {
+		defer terminal.log(c, "chat")
+	}
 	clientDisconnect := false
 	lastDownstreamWriteAt := time.Now()
 	var finalResponse *apicompat.ResponsesResponse
 	stateSaved := false
 	streamResult := func() *geminiStreamResult {
-		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnect, finished: finishReason != ""}
+		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnect, finished: terminal.finish != ""}
+	}
+	interrupted := func() (*geminiStreamResult, error) {
+		if clientDisconnect {
+			return streamResult(), nil
+		}
+		return terminal.fail(c, streamResult(), func(f *anthropicCompatStreamFailure) {
+			if opts.protocol == geminiOpenAIProtocolResponses {
+				writeAnthropicCompatResponsesStreamFailure(c, anthState, clientToolRestorer, f)
+			} else {
+				writeAnthropicCompatCCStreamFailure(c, f)
+			}
+		})
 	}
 
 	writeChatChunk := func(chunk apicompat.ChatCompletionsChunk) bool {
@@ -639,6 +658,13 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 
 	emitResponsesEvents := func(responsesEvents []apicompat.ResponsesStreamEvent) bool {
 		for _, resEvt := range responsesEvents {
+			// The generic Anthropic bridge maps refusal to completed. Preserve
+			// the upstream Gemini filter as a non-retryable policy terminal.
+			if resEvt.Type == "response.completed" && resEvt.Response != nil && isGeminiContentFilterFinishReason(terminal.finish) {
+				resEvt.Type = "response.incomplete"
+				resEvt.Response.Status = "incomplete"
+				resEvt.Response.IncompleteDetails = &apicompat.ResponsesIncompleteDetails{Reason: "content_filter"}
+			}
 			if opts.protocol == geminiOpenAIProtocolResponses {
 				payload, err := json.Marshal(resEvt)
 				if err != nil {
@@ -703,7 +729,6 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		return streamResult(), nil
 	}
 
-	sawToolUse := false
 	nextBlockIndex := 0
 	openBlockIndex := -1
 	openBlockType := ""
@@ -728,6 +753,9 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		if openToolIndex < 0 {
 			return false
 		}
+		if !terminal.validTool(seenToolJSON.seen.String()) {
+			return true
+		}
 		disconnected := emitAnthropicEvent(&apicompat.AnthropicStreamEvent{Type: "content_block_stop"})
 		openToolIndex = -1
 		openToolName = ""
@@ -737,26 +765,11 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	}
 
 	processLine := func(line string) bool {
-		if len(line) == 0 {
-			return false
+		_, geminiResp := terminal.decode(line, &usage)
+		if terminal.failure != "" {
+			return true
 		}
-		trimmed := strings.TrimRight(line, "\r\n")
-		if !strings.HasPrefix(trimmed, "data:") {
-			return false
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-		if payload == "" || payload == "[DONE]" {
-			return false
-		}
-		rawBytes := []byte(payload)
-		if isOAuth {
-			if innerBytes, uwErr := unwrapGeminiResponse(rawBytes); uwErr == nil {
-				rawBytes = innerBytes
-			}
-		}
-
-		var geminiResp map[string]any
-		if err := json.Unmarshal(rawBytes, &geminiResp); err != nil {
+		if geminiResp == nil {
 			return false
 		}
 		if firstChunk {
@@ -764,15 +777,12 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 		}
-		if fr := extractGeminiFinishReason(geminiResp); fr != "" {
-			finishReason = fr
-		}
 		grounding.Observe(geminiResp)
-		if u := extractGeminiUsage(rawBytes); u != nil {
-			usage = *u
-		}
 
 		for _, part := range extractGeminiParts(geminiResp) {
+			if !terminal.validPart(part) {
+				return true
+			}
 			if text, ok := part["text"].(string); ok && isGeminiThoughtPart(part) {
 				delta := seenThought.next(text)
 				if delta == "" {
@@ -850,9 +860,6 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 
 			if fc, ok := part["functionCall"].(map[string]any); ok && fc != nil {
 				name, _ := fc["name"].(string)
-				if strings.TrimSpace(name) == "" {
-					name = "tool"
-				}
 				if closeOpenBlock() {
 					return true
 				}
@@ -867,7 +874,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 					nextBlockIndex++
 					openToolIndex = idx
 					openToolName = name
-					sawToolUse = true
+					terminal.tools++
 					if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
 						Type:  "content_block_start",
 						Index: &idx,
@@ -884,6 +891,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 
 				delta := seenToolJSON.next(argsJSONText)
 				toolBoundary.observe(fc)
+				terminal.moreArgs, _ = fc["willContinue"].(bool)
 				if delta != "" {
 					if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
 						Type: "content_block_delta",
@@ -909,8 +917,8 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	if keepaliveInterval <= 0 {
 		for {
 			line, err := reader.ReadLineString()
-			if processLine(line) {
-				return streamResult(), nil
+			if (err == nil || errors.Is(err, io.EOF)) && processLine(line) {
+				return interrupted()
 			}
 			if errors.Is(err, io.EOF) {
 				break
@@ -921,7 +929,8 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 					clientDisconnect = true
 					return streamResult(), nil
 				}
-				return nil, fmt.Errorf("stream read error: %w", err)
+				terminal.failure, terminal.readErr = "stream_read_error", err
+				return interrupted()
 			}
 		}
 	} else {
@@ -959,8 +968,8 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 				if !ok {
 					break ReadLoop
 				}
-				if processLine(ev.line) {
-					return streamResult(), nil
+				if (ev.err == nil || errors.Is(ev.err, io.EOF)) && processLine(ev.line) {
+					return interrupted()
 				}
 				if errors.Is(ev.err, io.EOF) {
 					break ReadLoop
@@ -971,7 +980,8 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 						clientDisconnect = true
 						return streamResult(), nil
 					}
-					return nil, fmt.Errorf("stream read error: %w", ev.err)
+					terminal.failure, terminal.readErr = "stream_read_error", ev.err
+					return interrupted()
 				}
 			case <-keepaliveTicker.C:
 				if time.Since(lastDownstreamWriteAt) < keepaliveInterval {
@@ -987,6 +997,9 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		}
 	}
 
+	if terminal.finish == "" {
+		return interrupted()
+	}
 	groundingInfo := grounding.Build()
 	if groundingInfo != nil {
 		if annotations := geminiGroundingToResponsesAnnotations(groundingInfo, seenText.seen.String()); len(annotations) > 0 {
@@ -1000,7 +1013,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		return streamResult(), nil
 	}
 	if closeOpenTool() {
-		return streamResult(), nil
+		return interrupted()
 	}
 
 	if groundingInfo != nil {
@@ -1011,10 +1024,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		}
 	}
 
-	stopReason := mapGeminiFinishReasonToClaudeStopReason(finishReason)
-	if sawToolUse {
-		stopReason = "tool_use"
-	}
+	stopReason := terminal.stopReason()
 	anthState.InputTokens = usage.InputTokens
 	anthState.CacheReadInputTokens = usage.CacheReadInputTokens
 	if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{

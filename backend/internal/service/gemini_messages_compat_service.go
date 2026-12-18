@@ -1042,6 +1042,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	var firstTokenMs *int
 	clientDisconnect := false
 	streamFinished := false
+	var terminalErr error
 	if req.Stream {
 		var streamRes *geminiStreamResult
 		if renderWithAntigravity {
@@ -1049,9 +1050,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		} else {
 			streamRes, err = s.handleStreamingResponse(c, resp, startTime, originalModel)
 		}
-		if err != nil {
+		if err != nil && (streamRes == nil || !streamRes.usage.hasObservedTokens()) {
 			return nil, err
 		}
+		terminalErr = err
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
@@ -1084,7 +1086,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
 	// 客户端在收到结束分片前断开时只计已送达的图片：Claude 兼容流不向客户端转发图片。
-	if clientDisconnect && !streamFinished {
+	if terminalErr != nil || (clientDisconnect && !streamFinished) {
 		imageCount = 0
 	}
 
@@ -1106,7 +1108,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, nil
+	}, terminalErr
 }
 
 func isGeminiSignatureRelatedError(respBody []byte) bool {
@@ -2306,8 +2308,14 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 
 	var firstTokenMs *int
 	var usage ClaudeUsage
-	finishReason := ""
-	sawToolUse := false
+	var terminal geminiCompatTerminal
+	defer terminal.log(c, "messages")
+	fail := func() (*geminiStreamResult, error) {
+		return terminal.fail(c, &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, func(f *anthropicCompatStreamFailure) {
+			writeSSE(c.Writer, "error", gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": f.message}})
+			flusher.Flush()
+		})
+	}
 
 	nextBlockIndex := 0
 	openBlockIndex := -1
@@ -2331,28 +2339,21 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					usage:            &usage,
 					firstTokenMs:     firstTokenMs,
 					clientDisconnect: true,
-					finished:         finishReason != "",
+					finished:         terminal.finish != "",
 				}, nil
 			}
-			return nil, fmt.Errorf("stream read error: %w", err)
+			terminal.failure, terminal.readErr = "stream_read_error", err
+			return fail()
 		}
 
-		if !strings.HasPrefix(line, "data:") {
+		unwrappedBytes, geminiResp := terminal.decode(line, &usage)
+		if terminal.failure != "" {
+			return fail()
+		}
+		if geminiResp == nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" || payload == "[DONE]" {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			continue
-		}
-
-		unwrappedBytes, err := unwrapGeminiResponse([]byte(payload))
-		if err != nil {
 			continue
 		}
 		observer := upstreamResponseModelObserverFromContext(c)
@@ -2362,24 +2363,22 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 		observer.ObserveGemini(unwrappedBytes)
 		observeGeminiImageOutputs(c, unwrappedBytes)
 
-		var geminiResp map[string]any
-		if err := json.Unmarshal(unwrappedBytes, &geminiResp); err != nil {
-			continue
-		}
-
-		if fr := extractGeminiFinishReason(geminiResp); fr != "" {
-			finishReason = fr
-		}
 		grounding.Observe(geminiResp)
 
 		parts := extractGeminiParts(geminiResp)
 		for _, part := range parts {
+			if !terminal.validPart(part) {
+				return fail()
+			}
 			if text, ok := part["text"].(string); ok && isGeminiThoughtPart(part) {
 				delta := seenThought.next(text)
 				if delta == "" {
 					continue
 				}
 				if openToolIndex >= 0 {
+					if !terminal.validTool(seenToolJSON.seen.String()) {
+						return fail()
+					}
 					writeSSE(c.Writer, "content_block_stop", map[string]any{
 						"type":  "content_block_stop",
 						"index": openToolIndex,
@@ -2432,6 +2431,9 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 				// text block starts, emitting overlapping Anthropic content
 				// blocks that violate the SSE contract.
 				if openToolIndex >= 0 {
+					if !terminal.validTool(seenToolJSON.seen.String()) {
+						return fail()
+					}
 					writeSSE(c.Writer, "content_block_stop", map[string]any{
 						"type":  "content_block_stop",
 						"index": openToolIndex,
@@ -2485,9 +2487,6 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 
 			if fc, ok := part["functionCall"].(map[string]any); ok && fc != nil {
 				name, _ := fc["name"].(string)
-				if strings.TrimSpace(name) == "" {
-					name = "tool"
-				}
 
 				// Close any open text block before tool_use.
 				if openBlockIndex >= 0 {
@@ -2502,6 +2501,9 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 				// If we receive streamed tool args in pieces, keep a single tool block open and emit deltas.
 				argsJSONText := geminiToolCallArgsJSON(fc["args"])
 				if openToolIndex >= 0 && toolBoundary.startsNewBlock(openToolName, seenToolJSON.seen.String(), argsJSONText, fc) {
+					if !terminal.validTool(seenToolJSON.seen.String()) {
+						return fail()
+					}
 					writeSSE(c.Writer, "content_block_stop", map[string]any{
 						"type":  "content_block_stop",
 						"index": openToolIndex,
@@ -2517,7 +2519,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					openToolIndex = nextBlockIndex
 					openToolName = name
 					nextBlockIndex++
-					sawToolUse = true
+					terminal.tools++
 
 					writeSSE(c.Writer, "content_block_start", map[string]any{
 						"type":  "content_block_start",
@@ -2533,6 +2535,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 
 				delta := seenToolJSON.next(argsJSONText)
 				toolBoundary.observe(fc)
+				terminal.moreArgs, _ = fc["willContinue"].(bool)
 				if delta != "" {
 					writeSSE(c.Writer, "content_block_delta", map[string]any{
 						"type":  "content_block_delta",
@@ -2547,16 +2550,15 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 			}
 		}
 
-		if u := extractGeminiUsage(unwrappedBytes); u != nil {
-			usage = *u
-		}
-
 		// Process the final unterminated line at EOF as well.
 		if errors.Is(err, io.EOF) {
 			break
 		}
 	}
 
+	if terminal.finish == "" || (openToolIndex >= 0 && !terminal.validTool(seenToolJSON.seen.String())) {
+		return fail()
+	}
 	groundingInfo := grounding.Build()
 	if groundingInfo != nil && openBlockType == "text" && openBlockIndex >= 0 {
 		for _, citation := range geminiGroundingToAnthropicCitations(groundingInfo) {
@@ -2599,10 +2601,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 		}
 	}
 
-	stopReason := mapGeminiFinishReasonToClaudeStopReason(finishReason)
-	if sawToolUse {
-		stopReason = "tool_use"
-	}
+	stopReason := terminal.stopReason()
 
 	usageObj := map[string]any{
 		"output_tokens": usage.OutputTokens,
@@ -2626,7 +2625,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	})
 	flusher.Flush()
 
-	return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
+	return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs, finished: true}, nil
 }
 
 func writeSSE(w io.Writer, event string, data any) {

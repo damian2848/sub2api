@@ -592,6 +592,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 					h.handleCCFailoverExhausted(c, failoverErr, true)
 					return
 				}
+				service.PrepareGeminiPoolFailure(account, failoverErr)
 				if account != nil && account.IsPoolMode() {
 					fs.MarkPoolModeAccount(account.ID)
 				}
@@ -651,6 +652,13 @@ func (h *GatewayHandler) chatCompletionsErrorResponse(c *gin.Context, status int
 
 // handleCCFailoverExhausted writes a failover-exhausted error in CC format.
 func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *service.UpstreamFailoverError, streamStarted bool) {
+	if lastErr.IsGeminiPoolFailure() {
+		geminiPoolFailureHeaders(c, lastErr)
+		if !streamStarted || c.Writer.Size() <= 0 || gatewayStreamHasOnlyHeartbeats(c) {
+			h.handleStreamingAwareErrorWithCode(c, lastErr.ClientStatusCode, "upstream_error", string(lastErr.Reason), lastErr.ClientMessage, streamStarted)
+		}
+		return
+	}
 	if streamStarted {
 		return
 	}

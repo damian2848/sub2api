@@ -761,6 +761,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
+		writerSizeBeforeForward := c.Writer.Size()
 		finishDisableCacheWriter := service.WrapAccountUsageResponseWriter(
 			c,
 			account,
@@ -792,6 +793,13 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		if err != nil {
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
+				if c.Writer.Size() != writerSizeBeforeForward {
+					service.MarkOpsStreamError(c, "upstream_error", "Gemini stream interrupted", http.StatusBadGateway)
+					return
+				}
+				if cachedContentBinding == nil {
+					service.PrepareGeminiPoolFailure(account, failoverErr)
+				}
 				if account != nil && account.IsPoolMode() {
 					fs.MarkPoolModeAccount(account.ID)
 				}
@@ -940,6 +948,11 @@ func (h *GatewayHandler) handleGeminiFailoverExhausted(c *gin.Context, failoverE
 	upstreamMsg := service.ExtractUpstreamErrorMessage(responseBody)
 	service.SetOpsUpstreamError(c, statusCode, upstreamMsg, "")
 
+	if failoverErr.IsGeminiPoolFailure() {
+		geminiPoolFailureHeaders(c, failoverErr)
+		googleError(c, failoverErr.ClientStatusCode, failoverErr.ClientMessage)
+		return
+	}
 	// 使用默认的错误映射
 	status, message := mapGeminiUpstreamError(statusCode)
 	googleError(c, status, message)

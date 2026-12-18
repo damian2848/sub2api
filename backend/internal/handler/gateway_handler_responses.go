@@ -667,6 +667,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					h.handleResponsesFailoverExhausted(c, failoverErr, true)
 					return
 				}
+				service.PrepareGeminiPoolFailure(account, failoverErr)
 				if account != nil && account.IsPoolMode() {
 					fs.MarkPoolModeAccount(account.ID)
 				}
@@ -736,7 +737,10 @@ func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastEr
 		statusCode = lastErr.StatusCode
 	}
 	status, code, message := statusCode, "server_error", "All available accounts exhausted"
-	if lastErr != nil && lastErr.IsCredentialFailure() {
+	if lastErr.IsGeminiPoolFailure() {
+		geminiPoolFailureHeaders(c, lastErr)
+		status, code, message = lastErr.ClientStatusCode, string(lastErr.Reason), lastErr.ClientMessage
+	} else if lastErr != nil && lastErr.IsCredentialFailure() {
 		status, message = credentialFailoverClientResponse(lastErr)
 	} else if lastErr != nil && lastErr.IsOpenAICapacityShed() && strings.TrimSpace(lastErr.ClientMessage) != "" {
 		status = lastErr.ClientStatusCode

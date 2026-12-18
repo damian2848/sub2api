@@ -16,7 +16,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -548,98 +547,122 @@ func (s *GeminiMessagesCompatService) handlePoolModeResponsesStreaming(
 	reader := newBoundedSSELineReader(resp.Body, s.cfg)
 	var openAIUsage OpenAIUsage
 	var firstTokenMs *int
-	pendingEventType := ""
+	var terminal geminiPoolTerminal
 	clientDisconnect := false
-	finished := false
 
-	writeRawLine := func(line string) {
+	writeFrame := func(frame string) {
 		if clientDisconnect {
 			return
 		}
-		if _, wErr := io.WriteString(c.Writer, line); wErr != nil {
+		if _, wErr := io.WriteString(c.Writer, frame); wErr != nil {
 			clientDisconnect = true
 			return
 		}
 		flusher.Flush()
 	}
 
+	// Classify each bounded event before forwarding it. Sending the event: line
+	// first could otherwise label a replacement failure as a successful turn.
+	var streamErr error
 	for {
-		line, err := reader.ReadLineString()
-		if len(line) > 0 && (err == nil || errors.Is(err, io.EOF)) {
-			trimmed := strings.TrimRight(line, "\r\n")
-			commentCandidate := strings.TrimLeft(trimmed, " \t")
-			switch {
-			case trimmed == "":
-				pendingEventType = ""
-				writeRawLine(line)
-
-			case strings.HasPrefix(commentCandidate, ":"):
-				writeRawLine(line)
-
-			case strings.HasPrefix(trimmed, "event:"):
-				pendingEventType = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
-				writeRawLine(line)
-
-			case strings.HasPrefix(trimmed, "data:"):
-				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-				if payload != "" && payload != "[DONE]" {
-					dataBytes := []byte(payload)
-					eventType := effectiveOpenAISSEEventType(dataBytes, pendingEventType)
-					observer.ObserveOpenAI(dataBytes, eventType)
-
-					if firstTokenMs == nil && openAIStreamDataStartsSemanticTTFT(payload, eventType) {
-						ms := int(time.Since(startTime).Milliseconds())
-						firstTokenMs = &ms
-					}
-
-					if eventType == "response.completed" || eventType == "response.done" {
-						finished = true
-						if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(dataBytes); ok {
-							if openAIUsageHasTokens(&parsedUsage) || !openAIUsageHasTokens(&openAIUsage) {
-								openAIUsage = parsedUsage
-							}
-						}
-					} else if bytes.Contains(dataBytes, []byte(`"usage"`)) {
-						if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(dataBytes); ok {
-							mergeOpenAIUsageNonZero(&openAIUsage, parsedUsage)
-						}
-					}
-				} else if payload == "[DONE]" {
-					finished = true
-				}
-				writeRawLine(line)
-
-			default:
-				writeRawLine(line)
-			}
-		}
-
-		if errors.Is(err, io.EOF) {
-			break
-		}
+		frame, raw, err := readGeminiPoolFrame(reader)
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				terminal.reason = "missing_terminal"
+				break
+			}
 			claudeUsage := openAIUsageToClaudeUsage(openAIUsage)
 			if (clientDisconnect && claudeUsage.hasObservedTokens()) || geminiStreamAbortedWithBillableOutput(c, err, &claudeUsage) {
 				clientDisconnect = true
-				logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiResponses] Client disconnected during pool-mode stream (account=%d), billing collected usage: %v", account.ID, err)
 				break
 			}
-			return &geminiNativeStreamResult{
-				usage:            &claudeUsage,
-				firstTokenMs:     firstTokenMs,
-				clientDisconnect: clientDisconnect,
-				finished:         finished,
-			}, err
+			terminal.reason, streamErr = "read_error", err
+			break
+		}
+		if frame.Data == "" {
+			// A 200 carrying plain JSON/HTML is not a keepalive. Never mix a
+			// raw error body or an empty terminal header into downstream SSE.
+			trimmed := strings.TrimSpace(raw)
+			if isOpenAICompatResponsesTerminalEvent(frame.EventType) || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "<") {
+				terminal.reason = "invalid_event"
+				break
+			}
+			writeFrame(raw)
+			continue
+		}
+		if frame.Data == "[DONE]" {
+			// This is a transport sentinel, not a Responses lifecycle event.
+			terminal.reason = "missing_terminal"
+			break
+		}
+		data := []byte(frame.Data)
+		if !gjson.ValidBytes(data) || !gjson.ParseBytes(data).IsObject() {
+			terminal.reason = "invalid_event"
+			break
+		}
+		event := effectiveOpenAISSEEventType(data, frame.EventType)
+		observer.ObserveOpenAI(data, event)
+		if firstTokenMs == nil && openAIStreamDataStartsSemanticTTFT(frame.Data, event) {
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+		}
+		if bytes.Contains(data, []byte(`"usage"`)) {
+			if parsed, ok := extractOpenAIUsageFromJSONBytes(data); ok {
+				if event == "response.completed" || event == "response.done" {
+					if openAIUsageHasTokens(&parsed) || !openAIUsageHasTokens(&openAIUsage) {
+						openAIUsage = parsed
+					}
+				} else {
+					mergeOpenAIUsageNonZero(&openAIUsage, parsed)
+				}
+			}
+		}
+		terminal.observe(data, event)
+		if terminal.reason != "" && !terminal.finished {
+			break
+		}
+		writeFrame(raw)
+		if terminal.finished {
+			// Preserve an optional buffered trailer, but never block waiting for
+			// another frame after the first terminal or emit a second terminal.
+			if trailer := geminiPoolDoneTrailer(reader); trailer != "" {
+				writeFrame(trailer)
+			}
+			break
 		}
 	}
 
+	if !terminal.finished && c.Request != nil && c.Request.Context().Err() != nil {
+		clientDisconnect = true
+	}
+	if !clientDisconnect && (!terminal.finished || terminal.failed) {
+		MarkResponseCommitted(c)
+		message := "Gemini Responses stream failed: " + terminal.reason
+		MarkOpsStreamFailure(c, "upstream_error", terminal.reason, message, http.StatusBadGateway)
+		if !terminal.finished {
+			if !c.Writer.Written() {
+				c.Header("Content-Type", "text/event-stream; charset=utf-8")
+			}
+			writeFrame(terminal.failureSSE(message))
+		}
+		if streamErr == nil {
+			streamErr = errors.New(message)
+		}
+	}
+	failure := ""
+	if clientDisconnect {
+		failure = "client_disconnect"
+	} else if streamErr != nil {
+		failure = terminal.reason
+	}
+	logGeminiTerminal(c, "responses_pool", terminal.reason, terminal.tools(), failure)
 	claudeUsage := openAIUsageToClaudeUsage(openAIUsage)
 	return &geminiNativeStreamResult{
 		usage:            &claudeUsage,
 		firstTokenMs:     firstTokenMs,
 		clientDisconnect: clientDisconnect,
-		finished:         finished,
-	}, nil
+		finished:         terminal.finished,
+	}, streamErr
 }
 
 func geminiResponseToResponses(

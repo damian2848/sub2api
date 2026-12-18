@@ -558,6 +558,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						h.handleFailoverExhausted(c, failoverErr, service.PlatformGemini, true)
 						return
 					}
+					service.PrepareGeminiPoolFailure(account, failoverErr)
 					if account != nil && account.IsPoolMode() {
 						fs.MarkPoolModeAccount(account.ID)
 					}
@@ -597,7 +598,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					forwardFailedFields = append(forwardFailedFields, zap.Int64p("proxy_id", account.ProxyID))
 				}
 				reqLog.Error("gateway.forward_failed", forwardFailedFields...)
-				return
+				// Only a committed Gemini stream with observed usage can return
+				// a partial result. Record it once, never retry the performed work.
+				if result == nil || account.Platform != service.PlatformGemini || !result.Stream || !service.IsResponseCommitted(c) {
+					return
+				}
 			}
 
 			// RPM 计数递增（Forward 成功后）
@@ -1328,6 +1333,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)
 						return
 					}
+					service.PrepareGeminiPoolFailure(account, failoverErr)
 					if account != nil && account.IsPoolMode() {
 						fs.MarkPoolModeAccount(account.ID)
 					}
@@ -2261,6 +2267,11 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 	upstreamMsg := service.ExtractUpstreamErrorMessage(responseBody)
 	service.SetOpsUpstreamError(c, statusCode, upstreamMsg, "")
 
+	if failoverErr.IsGeminiPoolFailure() {
+		geminiPoolFailureHeaders(c, failoverErr)
+		h.handleStreamingAwareErrorWithCode(c, failoverErr.ClientStatusCode, "upstream_error", string(failoverErr.Reason), failoverErr.ClientMessage, streamStarted)
+		return
+	}
 	// 使用默认的错误映射
 	status, errType, errMsg := h.mapUpstreamError(statusCode)
 	h.handleStreamingAwareError(c, status, errType, errMsg, streamStarted)

@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"syscall"
 
 	"github.com/gin-gonic/gin"
 )
@@ -45,6 +47,12 @@ func (s *GeminiMessagesCompatService) handleUpstreamTransportError(ctx context.C
 		return err
 	}
 
+	// A refused direct TCP dial did not deliver the request. Keep the sole
+	// gateway scheduled; the handler enforces the per-request retry limit.
+	var op *net.OpError
+	if geminiWebPool(account) && account.ProxyID == nil && errors.As(err, &op) && op.Op == "dial" && errors.Is(op, syscall.ECONNREFUSED) {
+		return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: geminiTransportFailoverBody, Reason: geminiWebRefused}
+	}
 	if classifyUpstreamTransportError(err) != upstreamTransportTransient {
 		tempUnscheduleAccountForTransportError(ctx, s.accountRepo, account, safeErr)
 	}
