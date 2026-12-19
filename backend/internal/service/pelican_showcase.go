@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -13,12 +14,14 @@ var ErrPelicanShowcaseItemNotFound = infraerrors.NotFound("PELICAN_SHOWCASE_ITEM
 // PelicanShowcaseItem is one gallery snapshot. It deliberately carries no account
 // identity: users only see the group, model, reasoning effort and timing.
 type PelicanShowcaseItem struct {
-	ID              int64     `json:"id"`
-	GroupID         int64     `json:"group_id"`
-	ModelID         string    `json:"model_id"`
-	ReasoningEffort string    `json:"reasoning_effort"`
-	LatencyMs       int64     `json:"latency_ms"`
-	GeneratedAt     time.Time `json:"generated_at"`
+	ID              int64               `json:"id"`
+	GroupID         int64               `json:"group_id"`
+	ModelID         string              `json:"model_id"`
+	QuestionKind    string              `json:"question_kind"`
+	ReasoningEffort string              `json:"reasoning_effort"`
+	LatencyMs       int64               `json:"latency_ms"`
+	GeneratedAt     time.Time           `json:"generated_at"`
+	ResultSummary   *FingerprintSummary `json:"result_summary,omitempty"`
 	// ResponseText is the raw model output; only the single-item read fills it.
 	ResponseText string `json:"response_text,omitempty"`
 }
@@ -44,7 +47,9 @@ type PelicanShowcaseSnapshot struct {
 	GroupID         int64
 	SourceResultID  int64
 	ModelID         string
+	QuestionKind    string
 	ReasoningEffort string
+	ResultSummary   *FingerprintSummary
 	ResponseText    string
 	LatencyMs       int64
 	GeneratedAt     time.Time
@@ -91,7 +96,19 @@ func (s *PelicanShowcaseService) PublishGroupResult(ctx context.Context, groupID
 	if s == nil || result == nil || result.ID <= 0 || groupID <= 0 || result.Status != "success" {
 		return
 	}
-	if !pelicanHTMLPattern.MatchString(result.ResponseText) {
+	questionKind := QuestionKindPelican
+	if result.PelicanConfig != nil {
+		if qk := strings.ToLower(strings.TrimSpace(result.PelicanConfig.QuestionKind)); qk != "" {
+			questionKind = qk
+		}
+	}
+	var summary *FingerprintSummary
+	if questionKind == QuestionKindFingerprint {
+		summary = ExtractFingerprintSummary(result.ResponseText)
+		if summary == nil || summary.Decision == "unscorable" {
+			return
+		}
+	} else if !pelicanHTMLPattern.MatchString(result.ResponseText) {
 		return
 	}
 	runtime, err := s.settings.GetPelicanShowcaseRuntime(ctx)
@@ -102,6 +119,8 @@ func (s *PelicanShowcaseService) PublishGroupResult(ctx context.Context, groupID
 	snapshot := PelicanShowcaseSnapshot{
 		GroupID:        groupID,
 		SourceResultID: result.ID,
+		QuestionKind:   questionKind,
+		ResultSummary:  summary,
 		ResponseText:   result.ResponseText,
 		LatencyMs:      result.LatencyMs,
 		GeneratedAt:    result.StartedAt,

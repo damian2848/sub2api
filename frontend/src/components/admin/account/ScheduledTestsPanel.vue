@@ -196,6 +196,13 @@
               >
                 {{ t('admin.accounts.pelicanTest.stateProbeBadge') }}
               </span>
+              <span
+                v-else-if="plan.pelican_config?.question_kind === FINGERPRINT_QUESTION"
+                class="inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
+                data-testid="fingerprint-plan-badge"
+              >
+                {{ t('admin.accounts.pelicanTest.fingerprintBadge') }}
+              </span>
             </div>
 
             <div class="flex items-center gap-3">
@@ -484,7 +491,7 @@ import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime } from '@/utils/format'
 import PelicanTestFields from './PelicanTestFields.vue'
-import { STATE_PROBE_QUESTION, stateProbeVerdict, type StateProbeVerdict } from '@/utils/intelligenceTest'
+import { FINGERPRINT_QUESTION, STATE_PROBE_QUESTION, stateProbeVerdict, type StateProbeVerdict } from '@/utils/intelligenceTest'
 import type { PelicanTestConfig, ScheduledTestPlan, ScheduledTestResult } from '@/types'
 
 const { t } = useI18n()

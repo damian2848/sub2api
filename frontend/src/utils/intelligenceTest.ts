@@ -1,6 +1,7 @@
 import type { ScheduledTestResult } from '@/types'
 
 export type IntelligenceQuestion = 'candy' | 'pelican'
+export const FINGERPRINT_QUESTION = 'fingerprint' as const
 export const CANDY_PROMPT = `在一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。现已知不同口味的糖和不同形状的数量统计如下表。参赛者需要在活动前决定摸出的糖果数目，那么，最少取出多少个糖果才能保证手中同时拥有不同形状的苹果味和桃子味的糖？（同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求）
 苹果味 桃子味 西瓜味
 圆形 7 9 8
@@ -18,7 +19,7 @@ export type StateProbeVerdict = 'healthy' | 'degraded' | 'inconclusive'
 
 // 结果是纯文本（不是 HTML 动画）的题型。
 export function isTextAnswerKind(kind?: string): boolean {
-  return kind === 'candy' || kind === 'random_reasoning' || kind === STATE_PROBE_QUESTION
+  return kind === 'candy' || kind === 'random_reasoning' || kind === STATE_PROBE_QUESTION || kind === FINGERPRINT_QUESTION
 }
 
 // 与后端约定：满血 = success；降智 = failed + state_degraded；其余失败都是无法判断。

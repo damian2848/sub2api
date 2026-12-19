@@ -210,7 +210,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: false,
-      title: 'Pelican Showcase',
+      title: 'Model Intelligence',
       titleKey: 'pelicanShowcase.title',
       descriptionKey: 'pelicanShowcase.description'
     }
@@ -468,7 +468,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'Pelican Tests',
+      title: 'Model Intelligence Tests',
       titleKey: 'pelicanTests.title',
       descriptionKey: 'pelicanTests.description'
     }

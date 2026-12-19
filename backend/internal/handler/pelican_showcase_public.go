@@ -31,15 +31,17 @@ const (
 // The public projection deliberately contains no account, prompt, cost, or
 // admin-history fields. HTML/SVG is returned as data in JSON, never executed.
 type pelicanPublicItem struct {
-	ID              int64     `json:"id"`
-	GroupID         int64     `json:"group_id"`
-	ModelID         string    `json:"model_id"`
-	ReasoningEffort string    `json:"reasoning_effort"`
-	Status          string    `json:"status"`
-	LatencyMs       int64     `json:"latency_ms"`
-	GeneratedAt     time.Time `json:"generated_at"`
-	ContentURL      string    `json:"content_url"`
-	ResponseText    *string   `json:"response_text,omitempty"`
+	ID              int64                       `json:"id"`
+	GroupID         int64                       `json:"group_id"`
+	ModelID         string                      `json:"model_id"`
+	QuestionKind    string                      `json:"question_kind"`
+	ReasoningEffort string                      `json:"reasoning_effort"`
+	Status          string                      `json:"status"`
+	LatencyMs       int64                       `json:"latency_ms"`
+	GeneratedAt     time.Time                   `json:"generated_at"`
+	ResultSummary   *service.FingerprintSummary `json:"result_summary,omitempty"`
+	ContentURL      string                      `json:"content_url"`
+	ResponseText    *string                     `json:"response_text,omitempty"`
 }
 
 type pelicanPublicGroup struct {
@@ -61,11 +63,16 @@ type pelicanPublicManifest struct {
 }
 
 func publicPelicanItem(item *service.PelicanShowcaseItem) pelicanPublicItem {
+	questionKind := item.QuestionKind
+	if questionKind == "" {
+		questionKind = service.QuestionKindPelican
+	}
 	return pelicanPublicItem{
 		ID: item.ID, GroupID: item.GroupID, ModelID: item.ModelID,
-		ReasoningEffort: item.ReasoningEffort, Status: "success",
+		QuestionKind: questionKind, ReasoningEffort: item.ReasoningEffort, Status: "success",
 		LatencyMs: item.LatencyMs, GeneratedAt: item.GeneratedAt,
-		ContentURL: pelicanPublicPath + "/items/" + strconv.FormatInt(item.ID, 10),
+		ResultSummary: item.ResultSummary,
+		ContentURL:    pelicanPublicPath + "/items/" + strconv.FormatInt(item.ID, 10),
 	}
 }
 

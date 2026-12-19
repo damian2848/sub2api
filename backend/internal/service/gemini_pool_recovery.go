@@ -38,17 +38,19 @@ func PrepareGeminiPoolFailure(a *Account, e *UpstreamFailoverError) {
 	var reason GatewayFailureReason
 	var message string
 	var retryAfter time.Duration
-	var retry bool
+	var maxRetryDelay time.Duration
 	switch {
 	case e.Reason == geminiWebRefused:
 		reason, message = geminiWebRefused, "Gemini gateway connection refused; please retry."
-		retry, retryAfter = true, time.Second
+		maxRetryDelay, retryAfter = 3*time.Second, time.Second
 	case status == http.StatusServiceUnavailable && msg == "server is restarting; please retry":
 		reason, message = "gemini_restarting", "Gemini gateway is restarting; please retry."
-		retry, retryAfter = true, 2*time.Second
+		maxRetryDelay, retryAfter = 3*time.Second, 2*time.Second
 	case status == http.StatusServiceUnavailable && (msg == "all accounts are busy" || msg == "no account available" || msg == "POOL_EXHAUSTED"):
 		reason, message = "gemini_pool_busy", "Gemini pool has no available capacity; please retry later."
-		retryAfter = 5 * time.Second
+		// GeminiWeb sends Retry-After: 5 when account acquisition times out.
+		// Honor it once, without shortening longer provider backoffs.
+		maxRetryDelay, retryAfter = 5*time.Second, 2*time.Second
 	case msg == "NATIVE_QUOTA_INSUFFICIENT" || msg == "NATIVE_QUOTA_EXHAUSTED":
 		reason, message = "gemini_quota_exhausted", "Gemini upstream quota is temporarily exhausted."
 		status, retryAfter = http.StatusServiceUnavailable, 5*time.Second
@@ -75,7 +77,7 @@ func PrepareGeminiPoolFailure(a *Account, e *UpstreamFailoverError) {
 	e.ClientStatusCode, e.ClientMessage = status, message
 	e.UpstreamRetryAfter = retryAfter
 	e.RequestScopedTransient = true
-	e.RetryableOnSameAccount = retry && retryAfter <= 3*time.Second && a.GetPoolModeRetryCount() > 0 && !strings.EqualFold(strings.TrimSpace(e.ResponseHeaders.Get("X-Should-Retry")), "false")
+	e.RetryableOnSameAccount = maxRetryDelay > 0 && retryAfter <= maxRetryDelay && a.GetPoolModeRetryCount() > 0 && !strings.EqualFold(strings.TrimSpace(e.ResponseHeaders.Get("X-Should-Retry")), "false")
 	if e.RetryableOnSameAccount {
 		e.SameAccountRetryMax = 1
 		e.SameAccountRetryDelay = retryAfter

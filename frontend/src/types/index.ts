@@ -2567,7 +2567,7 @@ export interface TotpLogin2FARequest {
 // ==================== Scheduled Test Types ====================
 
 export interface PelicanTestConfig {
-  question_kind?: 'candy' | 'pelican' | 'state_probe' | 'random_reasoning'
+  question_kind?: 'candy' | 'pelican' | 'state_probe' | 'random_reasoning' | 'fingerprint'
   test_channel?: 'account'
   prompt: string
   reasoning_effort: string

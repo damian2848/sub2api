@@ -1,7 +1,10 @@
-/** Lazily loaded HTML of one gallery item; `invalid` means the output holds no HTML/SVG. */
+import type { FingerprintTestReport } from '@/utils/fingerprintTest'
+
+/** Lazily loaded content of one gallery item; `invalid` means the output holds no HTML/SVG or valid fingerprint report. */
 export interface PelicanBody {
   status: 'loading' | 'ready' | 'invalid' | 'error'
   html: string
+  report?: FingerprintTestReport | null
 }
 
 type Translate = (key: string, named: Record<string, unknown>) => string

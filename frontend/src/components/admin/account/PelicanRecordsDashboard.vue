@@ -26,7 +26,8 @@
               <p>{{ t('admin.accounts.pelicanTest.generatedAt') }}：{{ formatDate(card.record.startedAt) }}</p>
             </div>
             <div class="mt-3 aspect-[4/3] overflow-hidden rounded-xl bg-gray-50">
-              <iframe v-if="card.record.html" :srcdoc="card.record.html" class="pointer-events-none h-full w-full border-0" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="card.account.name" />
+              <FingerprintShowcasePreview v-if="card.record.fingerprintReport" :summary="buildFingerprintSummary(card.record.fingerprintReport)" />
+              <iframe v-else-if="card.record.html" :srcdoc="card.record.html" class="pointer-events-none h-full w-full border-0" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="card.account.name" />
               <p v-else-if="!card.loaded && !card.loadError" class="p-4 text-sm text-gray-500">{{ t('common.loading') }}...</p>
               <pre v-else-if="card.record.output && !card.record.html" class="whitespace-pre-wrap break-words p-4 text-sm">{{ card.record.output }}</pre>
               <p v-else class="p-4 text-sm text-red-500">{{ card.loadError || card.record.error || t('admin.accounts.pelicanTest.invalidHtml') }}</p>
@@ -50,7 +51,8 @@
           </div>
           <button type="button" class="btn btn-secondary" @click="selected = null">{{ t('common.close') }}</button>
         </header>
-        <iframe v-if="selected.record.html" :srcdoc="selected.record.html" class="min-h-0 w-full flex-1 border-0" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="selected.account.name" />
+        <FingerprintReportView v-if="selected.record.fingerprintReport" class="min-h-0 flex-1" :report="selected.record.fingerprintReport" :claimed-model="selected.record.modelId" />
+        <iframe v-else-if="selected.record.html" :srcdoc="selected.record.html" class="min-h-0 w-full flex-1 border-0" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="selected.account.name" />
         <p v-else-if="!selected.loaded && !selected.loadError" class="p-4">{{ t('common.loading') }}...</p>
         <pre v-else class="overflow-auto whitespace-pre-wrap p-4 text-sm">{{ detailText(selected) }}</pre>
       </div>
@@ -64,6 +66,9 @@ import { scheduledTestsAPI } from '@/api/admin/scheduledTests'
 import type { PelicanHistoryResult } from '@/api/admin/scheduledTests'
 import { extractPelicanHtml } from '@/utils/pelicanHtml'
 import { isTextAnswerKind, stateProbeVerdict, type StateProbeVerdict } from '@/utils/intelligenceTest'
+import { buildFingerprintSummary, isFingerprintKind, parseFingerprintReport, type FingerprintTestReport } from '@/utils/fingerprintTest'
+import FingerprintReportView from '@/components/user/pelican/FingerprintReportView.vue'
+import FingerprintShowcasePreview from '@/components/user/pelican/FingerprintShowcasePreview.vue'
 import type { Account, AccountListItem, PelicanTestConfig, ScheduledTestResult } from '@/types'
 
 interface ManualRun {
@@ -95,6 +100,7 @@ interface DisplayRecord {
   status: string
   // 定时探针结果的判定；有判定时优先展示判定和探针摘要，不展示原始错误标记。
   verdict?: StateProbeVerdict
+  fingerprintReport?: FingerprintTestReport | null
   html: string
   output: string
   error: string
@@ -185,9 +191,10 @@ function manualCards(server: PelicanHistoryResult[]): Card[] {
   return [...results.values()]
 }
 function serverRecord(result: ScheduledTestResult): DisplayRecord {
+  const fingerprintReport = isFingerprintKind(result.pelican_config?.question_kind) ? parseFingerprintReport(result.response_text) : null
   return { source: 'scheduled', startedAt: result.started_at, durationMs: result.latency_ms,
     modelId: result.pelican_config?.model_id, reasoningEffort: result.pelican_config?.reasoning_effort,
-    status: result.status, verdict: stateProbeVerdict(result) ?? undefined, output: result.response_text || '',
+    status: result.status, verdict: stateProbeVerdict(result) ?? undefined, fingerprintReport, output: result.response_text || '',
     html: isTextAnswerKind(result.pelican_config?.question_kind) ? '' : extractPelicanHtml(result.response_text || ''), error: result.error_message }
 }
 async function loadBody(card: Card) {

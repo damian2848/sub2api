@@ -4,15 +4,18 @@
  */
 
 import { apiClient } from './client'
+import type { FingerprintSummary } from '@/utils/fingerprintTest'
 
 export interface PelicanShowcaseItem {
   id: number
   group_id: number
   model_id: string
+  question_kind?: string
   reasoning_effort: string
   latency_ms: number
   generated_at: string
-  /** Raw model output; only returned by getItem. Render through extractPelicanHtml. */
+  result_summary?: FingerprintSummary | null
+  /** Raw model output; only returned by getItem. Render through extractPelicanHtml or parseFingerprintReport. */
   response_text?: string
 }
 

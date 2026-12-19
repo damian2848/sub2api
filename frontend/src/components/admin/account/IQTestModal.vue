@@ -244,10 +244,15 @@
               <div>{{ t('admin.accounts.pelicanTest.generatedAt') }}：{{ run.startedAt ? formatDate(run.startedAt) : '—' }}</div>
               <div>{{ t('admin.accounts.pelicanTest.duration') }}：{{ run.durationMs == null ? '—' : `${(run.durationMs / 1000).toFixed(1)} s` }}</div>
             </div>
-            <div v-if="run.html" class="aspect-[4/3] bg-white dark:bg-white">
-              <iframe :srcdoc="run.html" class="h-full w-full border-0" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="`${t('admin.accounts.pelicanTest.output')} ${index + 1}`"></iframe>
+            <div v-if="run.fingerprintReport" class="max-h-[60vh] overflow-y-auto border-t border-gray-200 dark:border-dark-600">
+              <FingerprintReportView :report="run.fingerprintReport" :claimed-model="run.modelId" />
             </div>
-            <pre class="max-h-48 overflow-auto whitespace-pre-wrap break-words border-t border-gray-200 bg-gray-950 p-3 text-xs leading-relaxed text-gray-200 dark:border-dark-600">{{ run.output || run.error || t('admin.accounts.pelicanTest.waiting') }}</pre>
+            <template v-else>
+              <div v-if="run.html" class="aspect-[4/3] bg-white dark:bg-white">
+                <iframe :srcdoc="run.html" class="h-full w-full border-0" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="`${t('admin.accounts.pelicanTest.output')} ${index + 1}`"></iframe>
+              </div>
+              <pre class="max-h-48 overflow-auto whitespace-pre-wrap break-words border-t border-gray-200 bg-gray-950 p-3 text-xs leading-relaxed text-gray-200 dark:border-dark-600">{{ run.output || run.error || t('admin.accounts.pelicanTest.waiting') }}</pre>
+            </template>
           </article>
         </div>
       </div>
@@ -281,7 +286,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { questionPrompt, questionContract, isTextAnswerKind, stateProbeVerdict, STATE_PROBE_QUESTION, type IntelligenceQuestion, type StateProbeVerdict } from '@/utils/intelligenceTest'
+import { questionPrompt, questionContract, isTextAnswerKind, stateProbeVerdict, STATE_PROBE_QUESTION, FINGERPRINT_QUESTION, type IntelligenceQuestion, type StateProbeVerdict } from '@/utils/intelligenceTest'
+import { isFingerprintKind, parseFingerprintReport, type FingerprintTestReport } from '@/utils/fingerprintTest'
 import { useI18n } from 'vue-i18n'
 import { extractPelicanHtml as extractHtml } from '@/utils/pelicanHtml'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -293,6 +299,7 @@ import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 import { getAvailableModels, getModelReasoning, probeOpenAICodexState, type OpenAICodexStateProbeResult, type OpenAICodexStateVerdict } from '@/api/admin/accounts'
 import type { Account, AccountListItem, PelicanTestConfig, ScheduledTestResult } from '@/types'
+import FingerprintReportView from '@/components/user/pelican/FingerprintReportView.vue'
 import ScheduledTestsPanel from './ScheduledTestsPanel.vue'
 import PelicanRecordsDashboard from './PelicanRecordsDashboard.vue'
 import TestModelSelect from './TestModelSelect.vue'
@@ -312,6 +319,7 @@ interface TestRun {
   questionKind?: PelicanTestConfig['question_kind']
   // 定时探针结果的判定；手动题目测试没有。
   verdict?: StateProbeVerdict
+  fingerprintReport?: FingerprintTestReport | null
   id: string
   status: RunStatus
   output: string
@@ -499,8 +507,8 @@ function formatDate(value: string) {
 function editSchedule(config: PelicanTestConfig, model: string) {
   if (running.value) return
   modelId.value = model
-  // Server-generated questions belong to quality rules, not manual test inputs.
-  if (config.question_kind === STATE_PROBE_QUESTION || config.question_kind === 'random_reasoning') return
+  // Server-generated questions belong to scheduled/quality rules, not manual test inputs.
+  if (config.question_kind === STATE_PROBE_QUESTION || config.question_kind === 'random_reasoning' || config.question_kind === FINGERPRINT_QUESTION) return
   questionKind.value = config.question_kind || 'pelican'
   prompt.value = config.prompt
   modelId.value = model
@@ -519,8 +527,9 @@ function previewScheduled(result: ScheduledTestResult) {
   if (running.value) return
   const config = result.pelican_config
   if (config) editSchedule(config, config.model_id || modelId.value)
+  const fingerprintReport = isFingerprintKind(config?.question_kind) ? parseFingerprintReport(result.response_text) : null
   const html = isTextAnswerKind(config?.question_kind) ? '' : extractHtml(result.response_text)
-  runs.value = [{ id: `scheduled-${result.id}`, questionKind: config?.question_kind || 'pelican', verdict: stateProbeVerdict(result) ?? undefined, status: result.status === 'success' ? 'success' : 'error', output: result.response_text, html, error: result.error_message,
+  runs.value = [{ id: `scheduled-${result.id}`, questionKind: config?.question_kind || 'pelican', verdict: stateProbeVerdict(result) ?? undefined, fingerprintReport, status: result.status === 'success' ? 'success' : 'error', output: result.response_text, html, error: result.error_message,
     source: 'scheduled', startedAt: result.started_at, finishedAt: result.finished_at,
     durationMs: result.latency_ms, modelId: config?.model_id, reasoningEffort: config?.reasoning_effort
   }]

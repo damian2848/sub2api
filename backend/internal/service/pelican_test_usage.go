@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/tidwall/gjson"
 )
@@ -13,6 +14,7 @@ import (
 type pelicanTestUsageKey struct{}
 
 type pelicanTestUsageCollector struct {
+	mu       sync.Mutex
 	model    string
 	requests []*pelicanTestUsage
 }
@@ -41,6 +43,8 @@ func startPelicanTestUsage(ctx context.Context, protocol string) *pelicanTestUsa
 	if collector == nil {
 		return nil
 	}
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
 	u := &pelicanTestUsage{protocol: protocol, model: collector.model}
 	collector.requests = append(collector.requests, u)
 	return u
@@ -132,9 +136,12 @@ func (u *pelicanTestUsage) read(raw string) {
 // never the customer/group selling multiplier. Missing usage/pricing remains
 // unknown; a partially metered attempt must not discard other known costs.
 func (c *pelicanTestUsageCollector) cost(billing *BillingService, account *Account) (*float64, bool) {
+	c.mu.Lock()
+	requests := append([]*pelicanTestUsage(nil), c.requests...)
+	c.mu.Unlock()
 	var total float64
-	priced, incomplete := false, len(c.requests) == 0
-	for _, u := range c.requests {
+	priced, incomplete := false, len(requests) == 0
+	for _, u := range requests {
 		if !u.seen || billing == nil {
 			incomplete = true
 			continue

@@ -97,6 +97,13 @@
                 <div class="min-w-0">
                   <p class="plan-title">
                     <strong :title="plan.group_name">{{ plan.group_name }}</strong>
+                    <span
+                      class="state-chip"
+                      :class="isFingerprintKind(plan.pelican_config?.question_kind) ? 'kind-fingerprint' : 'kind-pelican'"
+                      :data-testid="`pelican-plan-kind-${plan.id}`"
+                    >
+                      {{ t(isFingerprintKind(plan.pelican_config?.question_kind) ? 'pelicanTests.plans.kindFingerprint' : 'pelicanTests.plans.kindPelican') }}
+                    </span>
                     <span class="inline-flex flex-wrap items-center gap-x-2 text-xs font-normal tabular-nums text-gray-500 dark:text-gray-400" :title="t('pelicanTests.cost.hint')" :data-testid="`pelican-plan-cost-${plan.id}`">
                       <span class="whitespace-nowrap">{{ t('pelicanTests.cost.today', { amount: costLabel(plan.today_cost_usd, plan.today_cost_incomplete) }) }}</span>
                       <span aria-hidden="true">·</span>
@@ -108,7 +115,9 @@
                   <p class="plan-meta">
                     <code v-if="plan.model_id">{{ plan.model_id }}</code>
                     <span v-else class="text-amber-600 dark:text-amber-400">{{ t('pelicanTests.plans.modelMissing') }}</span>
-                    <span>·</span><span>{{ effortLabel(plan.pelican_config?.reasoning_effort) }}</span>
+                    <template v-if="!isFingerprintKind(plan.pelican_config?.question_kind) || plan.pelican_config?.reasoning_effort">
+                      <span>·</span><span>{{ effortLabel(plan.pelican_config?.reasoning_effort) }}</span>
+                    </template>
                     <span>·</span><span>{{ t('pelicanTests.plans.parallel', { count: plan.pelican_config?.parallel_count || 1 }) }}</span>
                     <span>·</span><span>{{ scheduleLabel(plan.cron_expression) }}</span>
                   </p>
@@ -161,6 +170,7 @@
               <tr>
                 <th>{{ t('pelicanTests.history.time') }}</th>
                 <th>{{ t('pelicanTests.history.group') }}</th>
+                <th>{{ t('pelicanTests.history.kind') }}</th>
                 <th>{{ t('pelicanTests.history.model') }}</th>
                 <th>{{ t('pelicanTests.history.account') }}</th>
                 <th>{{ t('pelicanTests.history.result') }}</th>
@@ -171,11 +181,19 @@
             </thead>
             <tbody>
               <tr v-if="resultsLoading && !results.length">
-                <td colspan="8" class="text-center" role="status">{{ t('pelicanTests.history.loading') }}</td>
+                <td colspan="9" class="text-center" role="status">{{ t('pelicanTests.history.loading') }}</td>
               </tr>
               <tr v-for="result in results" :key="result.id" :data-testid="`pelican-result-${result.id}`">
                 <td class="whitespace-nowrap">{{ formatDateTimeToMinute(result.started_at) }}</td>
                 <td><strong :title="result.group_name">{{ result.group_name }}</strong></td>
+                <td class="whitespace-nowrap">
+                  <span
+                    class="result-badge"
+                    :class="isFingerprintKind(result.pelican_config?.question_kind) ? 'kind-fingerprint' : 'kind-pelican'"
+                  >
+                    {{ t(isFingerprintKind(result.pelican_config?.question_kind) ? 'pelicanTests.plans.kindFingerprint' : 'pelicanTests.plans.kindPelican') }}
+                  </span>
+                </td>
                 <td><code>{{ result.pelican_config?.model_id || '—' }}</code></td>
                 <td>
                   <strong v-if="result.account_id" :title="accountName(result)">{{ accountName(result) }}</strong>
@@ -193,8 +211,13 @@
                 <td class="whitespace-nowrap tabular-nums">{{ pelicanDurationLabel(t, result.latency_ms) }}</td>
                 <td class="whitespace-nowrap tabular-nums" :title="t('pelicanTests.cost.hint')" :data-testid="`pelican-result-cost-${result.id}`">{{ costLabel(result.cost_usd, result.cost_incomplete) }}</td>
                 <td class="whitespace-nowrap text-right">
-                  <button v-if="result.status === 'success'" class="link-button" :data-testid="`pelican-result-view-${result.id}`" @click="openPreview(result)">
-                    {{ t('pelicanTests.history.view') }}
+                  <button
+                    v-if="result.status === 'success' || isFingerprintKind(result.pelican_config?.question_kind)"
+                    class="link-button"
+                    :data-testid="`pelican-result-view-${result.id}`"
+                    @click="openPreview(result)"
+                  >
+                    {{ t(isFingerprintKind(result.pelican_config?.question_kind) ? 'pelicanTests.history.viewReport' : 'pelicanTests.history.view') }}
                   </button>
                 </td>
               </tr>
@@ -238,11 +261,27 @@
           <p v-else-if="groupsLoadFailed" class="field-hint text-amber-600 dark:text-amber-400">{{ t('pelicanTests.editor.groupsLoadFailed') }}</p>
         </div>
         <div>
+          <label class="field-label mt-0">{{ t('pelicanTests.editor.questionKind') }}</label>
+          <Select
+            v-model="editor.form.question_kind"
+            :options="questionKindOptions"
+            :aria-label="t('pelicanTests.editor.questionKind')"
+            data-testid="pelican-test-question-kind"
+          />
+        </div>
+        <div>
           <label class="field-label mt-0" for="pelican-test-model">{{ t('pelicanTests.editor.model') }}</label>
           <input id="pelican-test-model" v-model.trim="editor.form.model_id" maxlength="100" class="input w-full" :placeholder="t('pelicanTests.editor.modelPlaceholder')" data-testid="pelican-test-model" />
           <p class="field-hint">{{ t('pelicanTests.editor.modelHint') }}</p>
         </div>
-        <div>
+        <div
+          v-if="isFingerprintKind(editor.form.question_kind)"
+          class="rounded-xl border border-violet-200/80 bg-violet-50/70 p-3 text-xs leading-relaxed text-violet-900 dark:border-violet-800/60 dark:bg-violet-950/30 dark:text-violet-100"
+          data-testid="pelican-test-fingerprint-hint"
+        >
+          {{ t('pelicanTests.editor.fingerprintHint') }}
+        </div>
+        <div v-else>
           <div class="flex items-center justify-between">
             <label class="field-label mt-0" for="pelican-test-prompt">{{ t('pelicanTests.editor.prompt') }}</label>
             <button type="button" class="link-button text-xs" @click="editor.form.prompt = PELICAN_PROMPT">{{ t('pelicanTests.editor.resetPrompt') }}</button>
@@ -253,12 +292,23 @@
         <div class="grid gap-4 sm:grid-cols-2">
           <div>
             <label class="field-label mt-0">{{ t('pelicanTests.editor.effort') }}</label>
-            <Select v-model="editor.form.reasoning_effort" :options="effortOptions" :aria-label="t('pelicanTests.editor.effort')" />
+            <Select
+              v-model="editor.form.reasoning_effort"
+              :options="isFingerprintKind(editor.form.question_kind) ? fingerprintEffortOptions : effortOptions"
+              :aria-label="t('pelicanTests.editor.effort')"
+            />
           </div>
           <div>
             <label class="field-label mt-0" for="pelican-test-parallel">{{ t('pelicanTests.editor.parallel') }}</label>
-            <input id="pelican-test-parallel" v-model.number="editor.form.parallel_count" type="number" min="1" max="8" class="input w-full" />
-            <p class="field-hint">{{ t('pelicanTests.editor.parallelHint') }}</p>
+            <input
+              id="pelican-test-parallel"
+              v-model.number="editor.form.parallel_count"
+              type="number"
+              min="1"
+              :max="isFingerprintKind(editor.form.question_kind) ? 3 : 8"
+              class="input w-full"
+            />
+            <p class="field-hint">{{ t(isFingerprintKind(editor.form.question_kind) ? 'pelicanTests.editor.fingerprintParallelHint' : 'pelicanTests.editor.parallelHint') }}</p>
           </div>
         </div>
         <div>
@@ -296,14 +346,21 @@
     >
       <div v-if="preview" class="flex min-h-0 flex-1 flex-col gap-3" data-testid="pelican-result-preview">
         <div class="min-h-0 flex-1 overflow-hidden rounded-xl border border-gray-200 bg-gray-100 dark:border-dark-700 dark:bg-dark-900">
-          <PelicanArtworkPreview v-if="preview.status === 'ready'" :html="preview.html" :title="previewTitle" />
+          <FingerprintReportView
+            v-if="preview.status === 'ready' && preview.kind === 'fingerprint'"
+            :report="preview.report"
+            :claimed-model="preview.result.pelican_config?.model_id"
+          />
+          <PelicanArtworkPreview v-else-if="preview.status === 'ready'" :html="preview.html" :title="previewTitle" />
           <div v-else class="flex h-full items-center justify-center p-6 text-sm text-gray-500">
             <span v-if="preview.status === 'loading'" class="animate-pulse">{{ t('pelicanTests.history.previewLoading') }}</span>
-            <span v-else-if="preview.status === 'invalid'">{{ t('pelicanTests.history.invalidHtml') }}</span>
+            <span v-else-if="preview.status === 'invalid'">{{ t(preview.kind === 'fingerprint' ? 'pelicanTests.history.invalidFingerprint' : 'pelicanTests.history.invalidHtml') }}</span>
             <span v-else class="text-red-500">{{ t('pelicanTests.history.previewLoadFailed') }}</span>
           </div>
         </div>
-        <p class="shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ t('pelicanTests.history.sandboxNote') }}</p>
+        <p class="shrink-0 text-xs text-gray-400 dark:text-gray-500">
+          {{ t(preview.kind === 'fingerprint' ? 'pelicanTests.history.fingerprintNote' : 'pelicanTests.history.sandboxNote') }}
+        </p>
       </div>
       <template #footer>
         <div class="flex w-full justify-end">
@@ -343,6 +400,7 @@ import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import PelicanArtworkPreview from '@/components/user/pelican/PelicanArtworkPreview.vue'
+import FingerprintReportView from '@/components/user/pelican/FingerprintReportView.vue'
 import PelicanShowcaseApiDialog from '@/components/user/pelican/PelicanShowcaseApiDialog.vue'
 import { pelicanDurationLabel } from '@/components/user/pelican/pelicanShowcaseFormat'
 import { adminAPI } from '@/api'
@@ -360,6 +418,7 @@ import type { AdminGroup, GroupPlatform } from '@/types'
 import { extractApiErrorCode, extractApiErrorMessage } from '@/utils/apiError'
 import { formatDateTimeToMinute } from '@/utils/format'
 import { PELICAN_PROMPT } from '@/utils/intelligenceTest'
+import { FINGERPRINT_QUESTION, isFingerprintKind, parseFingerprintReport, type FingerprintTestReport } from '@/utils/fingerprintTest'
 import { extractPelicanHtml } from '@/utils/pelicanHtml'
 import { platformBadgeLightClass, platformLabel } from '@/utils/platformColors'
 
@@ -398,7 +457,13 @@ const notice = ref('')
 const pending = reactive<Record<number, string>>({})
 const editor = ref<{ id: number | null; groupName: string; form: PelicanGroupTestPlanInput; schedule: string } | null>(null)
 const deleting = ref<PelicanGroupTestPlan | null>(null)
-const preview = ref<{ result: PelicanGroupTestResult; html: string; status: 'loading' | 'ready' | 'invalid' | 'error' } | null>(null)
+const preview = ref<{
+  result: PelicanGroupTestResult
+  kind: 'pelican' | 'fingerprint'
+  html: string
+  report: FingerprintTestReport | null
+  status: 'loading' | 'ready' | 'invalid' | 'error'
+} | null>(null)
 let alive = true
 let timer: ReturnType<typeof setInterval> | undefined
 let resultsController: AbortController | undefined
@@ -415,7 +480,15 @@ const groupOptions = computed(() => {
   }
   return options
 })
+const questionKindOptions = computed(() => [
+  { value: 'pelican', label: t('pelicanTests.editor.kindPelican') },
+  { value: FINGERPRINT_QUESTION, label: t('pelicanTests.editor.kindFingerprint') },
+])
 const effortOptions = computed(() => EFFORTS.map((value) => ({ value, label: effortLabel(value) })))
+const fingerprintEffortOptions = computed(() => [
+  { value: '', label: t('pelicanTests.editor.effortDefault') },
+  ...effortOptions.value,
+])
 const scheduleOptions = computed(() => [
   ...SCHEDULES.map((schedule) => ({ value: schedule.cron, label: t(`pelicanTests.schedules.${schedule.key}`) })),
   { value: 'custom', label: t('pelicanTests.schedules.custom') },
@@ -427,6 +500,17 @@ const previewTitle = computed(() => (preview.value
 // A preset keeps the cron in step; "custom" lets the admin type one.
 watch(() => editor.value?.schedule, (schedule) => {
   if (editor.value && schedule && schedule !== 'custom') editor.value.form.cron_expression = schedule
+})
+
+watch(() => editor.value?.form.question_kind, (kind, prev) => {
+  const current = editor.value
+  if (!current || !kind || kind === prev) return
+  if (isFingerprintKind(kind)) {
+    if ((Number(current.form.parallel_count) || 1) > 3) current.form.parallel_count = 3
+  } else {
+    if (!current.form.prompt.trim()) current.form.prompt = PELICAN_PROMPT
+    if (!current.form.reasoning_effort) current.form.reasoning_effort = 'medium'
+  }
 })
 
 function effortLabel(effort?: string) {
@@ -577,13 +661,15 @@ async function loadGroups() {
 }
 
 function inputFrom(plan: PelicanGroupTestPlan): PelicanGroupTestPlanInput {
+  const isFingerprint = isFingerprintKind(plan.pelican_config?.question_kind)
   return {
     group_id: plan.group_id,
     model_id: plan.model_id,
+    question_kind: isFingerprint ? FINGERPRINT_QUESTION : 'pelican',
     cron_expression: plan.cron_expression,
     enabled: plan.enabled,
-    prompt: plan.pelican_config?.prompt || PELICAN_PROMPT,
-    reasoning_effort: plan.pelican_config?.reasoning_effort || 'medium',
+    prompt: isFingerprint ? (plan.pelican_config?.prompt || '') : (plan.pelican_config?.prompt || PELICAN_PROMPT),
+    reasoning_effort: isFingerprint ? (plan.pelican_config?.reasoning_effort || '') : (plan.pelican_config?.reasoning_effort || 'medium'),
     parallel_count: plan.pelican_config?.parallel_count || 1,
   }
 }
@@ -591,7 +677,16 @@ function inputFrom(plan: PelicanGroupTestPlan): PelicanGroupTestPlanInput {
 function openEditor(plan?: PelicanGroupTestPlan) {
   const form: PelicanGroupTestPlanInput = plan
     ? inputFrom(plan)
-    : { group_id: 0, model_id: '', cron_expression: SCHEDULES[1].cron, enabled: true, prompt: PELICAN_PROMPT, reasoning_effort: 'medium', parallel_count: 1 }
+    : {
+        group_id: 0,
+        model_id: '',
+        question_kind: 'pelican',
+        cron_expression: SCHEDULES[1].cron,
+        enabled: true,
+        prompt: PELICAN_PROMPT,
+        reasoning_effort: 'medium',
+        parallel_count: 1,
+      }
   const schedule = SCHEDULES.some((preset) => preset.cron === form.cron_expression) ? form.cron_expression : 'custom'
   editor.value = { id: plan?.id ?? null, groupName: plan?.group_name ?? '', form, schedule }
   void loadGroups()
@@ -601,13 +696,20 @@ async function savePlan() {
   const current = editor.value
   if (!current || savingPlan.value) return
   const form = current.form
-  if (!form.group_id || !form.model_id.trim() || !form.prompt.trim() || !form.cron_expression.trim()) {
-    fail(null, t('pelicanTests.editor.required'))
+  const isFingerprint = isFingerprintKind(form.question_kind)
+  if (!form.group_id || !form.model_id.trim() || (!isFingerprint && !form.prompt.trim()) || !form.cron_expression.trim()) {
+    fail(null, t(isFingerprint ? 'pelicanTests.editor.requiredFingerprint' : 'pelicanTests.editor.required'))
     return
   }
   savingPlan.value = true
   try {
-    const input = { ...form, parallel_count: Number(form.parallel_count) || 1 }
+    const maxParallel = isFingerprint ? 3 : 8
+    const input: PelicanGroupTestPlanInput = {
+      ...form,
+      question_kind: isFingerprint ? FINGERPRINT_QUESTION : 'pelican',
+      prompt: isFingerprint ? '' : form.prompt,
+      parallel_count: Math.min(maxParallel, Math.max(1, Number(form.parallel_count) || 1)),
+    }
     if (current.id) {
       await pelicanTestsAPI.updatePlan(current.id, input)
       succeed(t('pelicanTests.editor.updated'))
@@ -674,14 +776,20 @@ async function removePlan() {
 }
 
 async function openPreview(result: PelicanGroupTestResult) {
-  preview.value = { result, html: '', status: 'loading' }
+  const kind: 'pelican' | 'fingerprint' = isFingerprintKind(result.pelican_config?.question_kind) ? 'fingerprint' : 'pelican'
+  preview.value = { result, kind, html: '', report: null, status: 'loading' }
   try {
     const full = await pelicanTestsAPI.getResult(result.id)
     if (preview.value?.result.id !== result.id) return
+    if (kind === 'fingerprint') {
+      const report = parseFingerprintReport(full.response_text || '')
+      preview.value = { result, kind, html: '', report, status: report ? 'ready' : 'invalid' }
+      return
+    }
     const html = extractPelicanHtml(full.response_text || '')
-    preview.value = { result, html, status: html ? 'ready' : 'invalid' }
+    preview.value = { result, kind, html, report: null, status: html ? 'ready' : 'invalid' }
   } catch {
-    if (preview.value?.result.id === result.id) preview.value = { result, html: '', status: 'error' }
+    if (preview.value?.result.id === result.id) preview.value = { result, kind, html: '', report: null, status: 'error' }
   }
 }
 
@@ -736,6 +844,8 @@ onBeforeUnmount(() => {
 .state-on { @apply bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300; }
 .state-off { @apply bg-gray-100 text-gray-500 dark:bg-dark-800 dark:text-gray-400; }
 .state-running { @apply bg-primary-50 text-primary-700 dark:bg-primary-950/30 dark:text-primary-300; }
+.kind-pelican { @apply bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300; }
+.kind-fingerprint { @apply bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300; }
 .result-dot { @apply inline-block h-2 w-2 rounded-full; }
 .dot-ok { @apply bg-emerald-500; }
 .dot-bad { @apply bg-red-500; }

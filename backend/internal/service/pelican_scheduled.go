@@ -38,6 +38,9 @@ func (s *AccountTestService) RunPelicanBackground(ctx context.Context, accountID
 	if cfg == nil {
 		return nil, errPelicanConfigRequired
 	}
+	if isFingerprintPlan(cfg) {
+		return s.runFingerprintBackground(ctx, accountID, model, cfg)
+	}
 	started := time.Now()
 	ctx = withPelicanTestOptions(ctx, pelicanTestOptions{testChannel: cfg.TestChannel})
 	ctx, cancel := context.WithCancel(ctx)

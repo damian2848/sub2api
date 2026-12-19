@@ -219,24 +219,29 @@ func (h *ScheduledTestHandler) ListPelicanHistory(c *gin.Context) {
 
 func normalizePelicanPlanConfig(cfg *service.PelicanTestConfig) (*service.PelicanTestConfig, error) {
 	out := *cfg
+	out.QuestionKind = strings.ToLower(strings.TrimSpace(out.QuestionKind))
+	if out.QuestionKind == "" {
+		out.QuestionKind = service.QuestionKindPelican
+	}
 	out.Prompt = strings.TrimSpace(out.Prompt)
-	if out.Prompt == "" {
+	if out.QuestionKind != service.QuestionKindFingerprint && out.Prompt == "" {
 		return nil, errors.New("pelican prompt is required")
 	}
 	if out.ParallelCount < 1 {
 		out.ParallelCount = 1
 	}
-	if out.ParallelCount > 8 {
-		out.ParallelCount = 8
+	maxParallel := 8
+	if out.QuestionKind == service.QuestionKindFingerprint {
+		maxParallel = 3
+	}
+	if out.ParallelCount > maxParallel {
+		out.ParallelCount = maxParallel
 	}
 	switch strings.ToLower(strings.TrimSpace(out.ReasoningEffort)) {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		out.ReasoningEffort = strings.ToLower(strings.TrimSpace(out.ReasoningEffort))
 	default:
 		out.ReasoningEffort = ""
-	}
-	if out.QuestionKind == "" {
-		out.QuestionKind = "pelican"
 	}
 	return &out, nil
 }

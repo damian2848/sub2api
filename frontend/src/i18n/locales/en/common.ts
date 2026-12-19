@@ -166,7 +166,7 @@ export default {
     dashboard: 'Dashboard',
     announcements: 'Announcements',
     apiKeys: 'API Keys',
-    pelicanShowcase: 'Pelican Showcase',
+    pelicanShowcase: 'Model Intelligence',
     batchImage: 'Batch Images',
     usage: 'Usage',
     redeem: 'Redeem',

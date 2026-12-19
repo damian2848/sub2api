@@ -5,8 +5,19 @@
     data-testid="pelican-showcase-card"
   >
     <div class="relative aspect-[4/3] overflow-hidden border-b border-gray-100 bg-gray-50 dark:border-dark-700/70 dark:bg-dark-900/40">
+      <template v-if="isFingerprint">
+        <FingerprintShowcasePreview
+          v-if="fingerprintSummary"
+          :summary="fingerprintSummary"
+        />
+        <div v-else class="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-gray-400 dark:text-gray-500">
+          <span v-if="!body || body.status === 'loading'" class="animate-pulse">{{ t('pelicanShowcase.itemLoading') }}</span>
+          <span v-else-if="body.status === 'invalid'">{{ t('pelicanShowcase.fingerprint.invalidReport') }}</span>
+          <span v-else class="text-red-500 dark:text-red-400">{{ t('pelicanShowcase.itemLoadError') }}</span>
+        </div>
+      </template>
       <PelicanArtworkPreview
-        v-if="body?.status === 'ready'"
+        v-else-if="body?.status === 'ready'"
         :html="body.html"
         :interactive="false"
         :title="label"
@@ -40,7 +51,7 @@
     <button
       type="button"
       class="absolute inset-0 z-10 rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500"
-      :aria-label="`${label} · ${t('pelicanShowcase.preview')}`"
+      :aria-label="`${label} · ${t(isFingerprint ? 'pelicanShowcase.fingerprint.viewReport' : 'pelicanShowcase.preview')}`"
       @click="emit('open')"
     />
   </article>
@@ -51,6 +62,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PelicanShowcaseItem } from '@/api/pelicanShowcase'
 import { formatDateTimeToMinute } from '@/utils/format'
+import { buildFingerprintSummary, isFingerprintKind } from '@/utils/fingerprintTest'
+import FingerprintShowcasePreview from './FingerprintShowcasePreview.vue'
 import PelicanArtworkPreview from './PelicanArtworkPreview.vue'
 import { pelicanDurationLabel, pelicanEffortLabel, type PelicanBody } from './pelicanShowcaseFormat'
 
@@ -77,12 +90,16 @@ const cardRef = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
 let dwellTimer: ReturnType<typeof setTimeout> | undefined
 
+const isFingerprint = computed(() => isFingerprintKind(props.item.question_kind))
+const fingerprintSummary = computed(() => props.item.result_summary || buildFingerprintSummary(props.body?.report))
 const label = computed(() => `${props.groupName} · ${props.item.model_id || '—'}`)
 const effortLabel = computed(() => pelicanEffortLabel(t, props.item.reasoning_effort))
 const durationLabel = computed(() => pelicanDurationLabel(t, props.item.latency_ms))
 
 // HTML bodies load only once a card nears the viewport, so a long gallery costs nothing up front.
+// Fingerprint cards already carry result_summary in the manifest, so they only fetch the full report on open.
 onMounted(() => {
+  if (isFingerprint.value && props.item.result_summary) return
   if (typeof IntersectionObserver === 'undefined' || !cardRef.value) {
     emit('visible')
     return

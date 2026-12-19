@@ -91,10 +91,11 @@ type PelicanGroupTestResult struct {
 	CreatedAt      time.Time                 `json:"created_at"`
 }
 
-// PelicanGroupTestPlanInput is what an admin edits; the question is always the HTML drawing kind.
+// PelicanGroupTestPlanInput is what an admin edits for a group intelligence test plan.
 type PelicanGroupTestPlanInput struct {
 	GroupID         int64  `json:"group_id"`
 	ModelID         string `json:"model_id"`
+	QuestionKind    string `json:"question_kind,omitempty"`
 	CronExpression  string `json:"cron_expression"`
 	Enabled         bool   `json:"enabled"`
 	Prompt          string `json:"prompt"`
@@ -245,20 +246,39 @@ func (s *PelicanGroupTestService) planFromInput(ctx context.Context, input Pelic
 	if plan.ModelID == "" || len(plan.ModelID) > 100 {
 		return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "model is required (maximum 100 bytes)")
 	}
+	questionKind := strings.ToLower(strings.TrimSpace(input.QuestionKind))
+	if questionKind == "" {
+		questionKind = QuestionKindPelican
+	}
+	if questionKind != QuestionKindPelican && questionKind != QuestionKindFingerprint {
+		return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "invalid question kind")
+	}
 	prompt := strings.TrimSpace(input.Prompt)
-	if prompt == "" || len(prompt) > 32000 {
+	if questionKind == QuestionKindFingerprint {
+		if len(prompt) > 32000 {
+			return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "prompt exceeds 32000 bytes")
+		}
+	} else if prompt == "" || len(prompt) > 32000 {
 		return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "prompt is required (maximum 32000 bytes)")
 	}
 	effort := normalizePelicanReasoningEffort(input.ReasoningEffort)
-	if effort == "" {
+	if questionKind == QuestionKindFingerprint {
+		if strings.TrimSpace(input.ReasoningEffort) != "" && effort == "" {
+			return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "invalid reasoning effort")
+		}
+	} else if effort == "" {
 		return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "invalid reasoning effort")
 	}
 	parallel := input.ParallelCount
 	if parallel == 0 {
 		parallel = 1
 	}
-	if parallel < 1 || parallel > 8 {
-		return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", "parallel count must be 1–8")
+	maxParallel := 8
+	if questionKind == QuestionKindFingerprint {
+		maxParallel = 3
+	}
+	if parallel < 1 || parallel > maxParallel {
+		return nil, infraerrors.BadRequest("INVALID_PELICAN_GROUP_TEST", fmt.Sprintf("parallel count must be 1–%d", maxParallel))
 	}
 	plan.CronExpression = strings.TrimSpace(input.CronExpression)
 	if plan.CronExpression == "" {
@@ -270,7 +290,7 @@ func (s *PelicanGroupTestService) planFromInput(ctx context.Context, input Pelic
 	}
 	plan.NextRunAt = &next
 	plan.Enabled = input.Enabled
-	plan.PelicanConfig = &PelicanTestConfig{QuestionKind: "pelican", Prompt: prompt, ReasoningEffort: effort, ParallelCount: parallel, ModelID: plan.ModelID}
+	plan.PelicanConfig = &PelicanTestConfig{QuestionKind: questionKind, Prompt: prompt, ReasoningEffort: effort, ParallelCount: parallel, ModelID: plan.ModelID}
 	return plan, nil
 }
 
@@ -520,7 +540,9 @@ func pelicanGroupTestRetryable(result *ScheduledTestResult) bool {
 	case pelicanErrEmptyOutput, pelicanErrCaptureLimit, pelicanErrHistoryLimit, pelicanErrMaxTokens:
 		return false
 	}
-	if strings.HasPrefix(result.ErrorMessage, pelicanErrRefused) {
+	if strings.HasPrefix(result.ErrorMessage, pelicanErrRefused) ||
+		strings.HasPrefix(result.ErrorMessage, "fingerprint_detector_unavailable:") ||
+		strings.HasPrefix(result.ErrorMessage, "fingerprint_challenge_failed:") {
 		return false
 	}
 	if result.ResponseText == "" {

@@ -122,6 +122,9 @@
             <h2 class="truncate text-base font-semibold text-gray-900 dark:text-white">{{ group.name }}</h2>
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ platformLabel(group.platform) }}
+              <template v-if="group.items.length">
+                · {{ t('pelicanShowcase.modelCount', { count: groupModelStacks(group.items).length }) }}
+              </template>
               · {{ t('pelicanShowcase.itemCount', { count: group.items.length }) }}
               <template v-if="group.items.length">
                 · {{ t('pelicanShowcase.latestAt', { time: formatRelativeTime(group.items[0].generated_at) }) }}
@@ -138,15 +141,16 @@
         </div>
         <!-- Items arrive newest first, so the newest card is on the left and older ones continue to the right. -->
         <PelicanShowcaseRow v-else :label="t('pelicanShowcase.scrollLabel', { group: group.name })">
-          <PelicanShowcaseCard
-            v-for="item in group.items"
-            :key="item.id"
+          <PelicanShowcaseModelStack
+            v-for="stack in groupModelStacks(group.items)"
+            :key="`${group.id}:${stack.key}`"
             :class="CARD_WIDTH"
-            :item="item"
+            :model-id="stack.modelId"
+            :items="stack.items"
             :group-name="group.name"
-            :body="bodies[item.id]"
-            @visible="requestBody(item.id)"
-            @open="openPreview(group, item)"
+            :bodies="bodies"
+            @visible="requestBody"
+            @open="openPreview(group, $event)"
           />
         </PelicanShowcaseRow>
       </section>
@@ -174,12 +178,18 @@
           <span class="inline-flex items-center rounded-md px-1.5 py-0.5 font-medium" :class="platformBadgeLightClass(preview.group.platform)">
             {{ preview.group.name }}
           </span>
+          <span
+            v-if="previewIsFingerprint"
+            class="inline-flex items-center rounded-md bg-violet-100 px-1.5 py-0.5 font-medium text-violet-700 dark:bg-violet-950/60 dark:text-violet-300"
+          >
+            {{ t('pelicanShowcase.fingerprint.badge') }}
+          </span>
           <span>{{ formatDateTimeToMinute(preview.item.generated_at) }}</span>
           <span v-if="previewEffort" class="rounded-md bg-gray-100 px-1.5 py-0.5 text-gray-600 dark:bg-dark-700 dark:text-gray-300">
             {{ previewEffort }}
           </span>
           <span class="tabular-nums">{{ pelicanDurationLabel(t, preview.item.latency_ms) }}</span>
-          <div role="group" :aria-label="t('pelicanShowcase.previewSizing')" class="ml-auto flex shrink-0 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-900/60">
+          <div v-if="!previewIsFingerprint" role="group" :aria-label="t('pelicanShowcase.previewSizing')" class="ml-auto flex shrink-0 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-900/60">
             <button
               v-for="mode in (['fit', 'actual'] as const)"
               :key="mode"
@@ -195,19 +205,27 @@
           </div>
         </div>
         <div class="min-h-0 flex-1 overflow-hidden rounded-xl border border-gray-200 bg-gray-100 dark:border-dark-700 dark:bg-dark-900" data-testid="showcase-preview-stage">
+          <FingerprintReportView
+            v-if="previewIsFingerprint && previewBody?.status === 'ready' && previewBody.report"
+            :report="previewBody.report"
+            :fallback-summary="preview.item.result_summary"
+            :claimed-model="preview.item.model_id"
+          />
           <PelicanArtworkPreview
-            v-if="previewBody?.status === 'ready'"
+            v-else-if="!previewIsFingerprint && previewBody?.status === 'ready'"
             :html="previewBody.html"
             :mode="previewMode"
             :title="previewTitle"
           />
           <div v-else class="flex h-full items-center justify-center p-6 text-sm text-gray-500">
             <span v-if="!previewBody || previewBody.status === 'loading'" class="animate-pulse">{{ t('pelicanShowcase.itemLoading') }}</span>
-            <span v-else-if="previewBody.status === 'invalid'">{{ t('pelicanShowcase.invalidHtml') }}</span>
+            <span v-else-if="previewBody.status === 'invalid'">{{ t(previewIsFingerprint ? 'pelicanShowcase.fingerprint.invalidReport' : 'pelicanShowcase.invalidHtml') }}</span>
             <span v-else class="text-red-500">{{ t('pelicanShowcase.itemLoadError') }}</span>
           </div>
         </div>
-        <p class="shrink-0 text-xs text-gray-400 dark:text-gray-500">{{ t('pelicanShowcase.sandboxNote') }}</p>
+        <p class="shrink-0 text-xs text-gray-400 dark:text-gray-500">
+          {{ t(previewIsFingerprint ? 'pelicanShowcase.fingerprint.note' : 'pelicanShowcase.sandboxNote') }}
+        </p>
       </div>
       <template #footer>
         <div class="flex w-full items-center justify-between gap-3">
@@ -248,9 +266,10 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
+import FingerprintReportView from '@/components/user/pelican/FingerprintReportView.vue'
 import PelicanArtworkPreview from '@/components/user/pelican/PelicanArtworkPreview.vue'
 import PelicanShowcaseApiDialog from '@/components/user/pelican/PelicanShowcaseApiDialog.vue'
-import PelicanShowcaseCard from '@/components/user/pelican/PelicanShowcaseCard.vue'
+import PelicanShowcaseModelStack from '@/components/user/pelican/PelicanShowcaseModelStack.vue'
 import PelicanShowcaseRow from '@/components/user/pelican/PelicanShowcaseRow.vue'
 import {
   pelicanDurationLabel,
@@ -269,6 +288,7 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import type { GroupPlatform } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
+import { isFingerprintKind, parseFingerprintReport } from '@/utils/fingerprintTest'
 import { formatDateTimeToMinute, formatRelativeTime } from '@/utils/format'
 import { extractPelicanHtml } from '@/utils/pelicanHtml'
 import { platformBadgeLightClass, platformLabel } from '@/utils/platformColors'
@@ -278,6 +298,11 @@ const MAX_CONCURRENT_BODIES = 4
 const CARD_WIDTH = 'w-[59.5%] shrink-0 sm:w-[calc((100%-1.25rem)/2*0.7)] lg:w-[calc((100%-2.5rem)/3*0.7)] 2xl:w-[calc((100%-3.75rem)/4*0.7)]'
 
 type TabKey = number | 'all'
+interface ModelCardStack {
+  key: string
+  modelId: string
+  items: PelicanShowcaseItem[]
+}
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -308,7 +333,25 @@ const tabs = computed(() => [
 const shownGroups = computed(() =>
   activeGroup.value === 'all' ? groups.value : groups.value.filter((group) => group.id === activeGroup.value)
 )
+function groupModelStacks(items: PelicanShowcaseItem[]): ModelCardStack[] {
+  const stacks: ModelCardStack[] = []
+  const byKey = new Map<string, ModelCardStack>()
+  for (const item of items) {
+    const modelId = (item.model_id || '').trim()
+    const key = modelId || '__unknown__'
+    let stack = byKey.get(key)
+    if (!stack) {
+      stack = { key, modelId, items: [] }
+      byKey.set(key, stack)
+      stacks.push(stack)
+    }
+    stack.items.push(item)
+  }
+  return stacks
+}
+
 const previewBody = computed(() => (preview.value ? bodies[preview.value.item.id] : undefined))
+const previewIsFingerprint = computed(() => isFingerprintKind(preview.value?.item.question_kind))
 const previewTitle = computed(() =>
   preview.value
     ? t('pelicanShowcase.previewTitle', { group: preview.value.group.name, model: preview.value.item.model_id || '—' })
@@ -323,7 +366,7 @@ watch(groups, (list) => {
 
 function requestBody(id: number) {
   if (bodies[id]) return
-  bodies[id] = { status: 'loading', html: '' }
+  bodies[id] = { status: 'loading', html: '', report: null }
   bodyQueue.push(id)
   pumpBodies()
 }
@@ -334,11 +377,17 @@ function pumpBodies() {
     bodiesInFlight++
     getShowcaseItem(id)
       .then((item) => {
+        if (!alive) return
+        if (isFingerprintKind(item.question_kind)) {
+          const report = parseFingerprintReport(item.response_text || '')
+          bodies[id] = report ? { status: 'ready', html: '', report } : { status: 'invalid', html: '', report: null }
+          return
+        }
         const html = extractPelicanHtml(item.response_text || '')
-        if (alive) bodies[id] = html ? { status: 'ready', html } : { status: 'invalid', html: '' }
+        bodies[id] = html ? { status: 'ready', html } : { status: 'invalid', html: '' }
       })
       .catch(() => {
-        if (alive) bodies[id] = { status: 'error', html: '' }
+        if (alive) bodies[id] = { status: 'error', html: '', report: null }
       })
       .finally(() => {
         bodiesInFlight--

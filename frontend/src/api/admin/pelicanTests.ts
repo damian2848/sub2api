@@ -71,6 +71,7 @@ export interface PelicanGroupTestPlan {
 export interface PelicanGroupTestPlanInput {
   group_id: number
   model_id: string
+  question_kind?: 'pelican' | 'fingerprint' | string
   cron_expression: string
   enabled: boolean
   prompt: string
