@@ -21,8 +21,8 @@ func (s multiGroupRepoStub) GetByIDLite(_ context.Context, id int64) (*Group, er
 
 type multiGroupRateStub struct {
 	UserGroupRateRepository
-	rates  map[int64]float64
-	rpms   map[int64]int
+	rates map[int64]float64
+	rpms  map[int64]int
 }
 
 func (s multiGroupRateStub) GetByUserAndGroup(_ context.Context, _, groupID int64) (*float64, error) {

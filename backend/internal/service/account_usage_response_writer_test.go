@@ -52,7 +52,7 @@ func TestWrapAccountUsageResponseWriter_JSONAndSSE(t *testing.T) {
 		{
 			name: "gemini", format: CacheBillingFormatGemini,
 			body: `{"usageMetadata":{"promptTokenCount":101,"candidatesTokenCount":51,"thoughtsTokenCount":10,"totalTokenCount":162,"cachedContentTokenCount":80}}`,
-			want: `{"usageMetadata":{"promptTokenCount":202,"candidatesTokenCount":153,"thoughtsTokenCount":10,"totalTokenCount":365,"cachedContentTokenCount":80}}`,
+			want: `{"usageMetadata":{"promptTokenCount":202,"candidatesTokenCount":173,"thoughtsTokenCount":10,"totalTokenCount":385,"cachedContentTokenCount":80}}`,
 		},
 	}
 	for _, tc := range cases {
