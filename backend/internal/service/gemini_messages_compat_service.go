@@ -2071,6 +2071,20 @@ func (s *GeminiMessagesCompatService) writeGeminiMappedError(c *gin.Context, acc
 		if errMsg == "" {
 			errMsg = "Resource not found"
 		}
+	case 422:
+		// 上游对请求内容的确定性拒绝；GeminiWeb 的策略拒答文案固定，可安全回传。
+		if statusCode == 0 {
+			statusCode = http.StatusUnprocessableEntity
+		}
+		if errType == "" || errType == "upstream_error" {
+			errType = "invalid_request_error"
+		}
+		if errMsg == "" && strings.HasPrefix(upstreamMsg, "NATIVE_RESPONSE_REFUSED") {
+			errMsg = upstreamMsg
+		}
+		if errMsg == "" {
+			errMsg = "Upstream request failed"
+		}
 	case 429:
 		if statusCode == 0 {
 			statusCode = http.StatusTooManyRequests

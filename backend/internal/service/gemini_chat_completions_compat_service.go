@@ -1130,6 +1130,10 @@ func (s *GeminiMessagesCompatService) writeGeminiOpenAIMappedError(
 				errMsg = "Invalid request"
 			}
 		}
+	case http.StatusUnprocessableEntity:
+		// 422 是上游对请求内容的确定性拒绝（如 GeminiWeb 的策略拒答），重试无效。
+		statusCode = http.StatusUnprocessableEntity
+		errType = "invalid_request_error"
 	case http.StatusNotFound:
 		statusCode = http.StatusNotFound
 		if errType == "upstream_error" {

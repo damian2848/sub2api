@@ -60,9 +60,10 @@ func (t *geminiCompatTerminal) decode(line string, usage *ClaudeUsage) ([]byte, 
 			t.status = sig.Status
 			// These exact GeminiWeb codes are safe to report. Never relay
 			// arbitrary upstream error messages or serialized request content.
-			switch sig.Message {
-			case "TRUNCATED_TOOL_CALL", "NATIVE_TURN_FAILED", "NATIVE_TURN_TIMEOUT", "NON_MONOTONIC_NATIVE_RESPONSE", "NATIVE_QUOTA_INSUFFICIENT", "NATIVE_QUOTA_EXHAUSTED", "MODEL_DOWNGRADE_REJECTED":
-				t.failure = strings.ToLower(sig.Message)
+			code, _, _ := strings.Cut(sig.Message, ": ")
+			switch code {
+			case "NATIVE_RESPONSE_REFUSED", "TOOL_CHOICE_NOT_SATISFIED", "TRUNCATED_TOOL_CALL", "NATIVE_TURN_FAILED", "NATIVE_TURN_TIMEOUT", "NON_MONOTONIC_NATIVE_RESPONSE", "NATIVE_QUOTA_INSUFFICIENT", "NATIVE_QUOTA_EXHAUSTED", "MODEL_DOWNGRADE_REJECTED":
+				t.failure = strings.ToLower(code)
 			}
 		}
 		return nil, nil
