@@ -30,7 +30,7 @@ func TestGeminiPolicyRefusalKeeps422ForOpenAIClients(t *testing.T) {
 func TestGeminiPolicyRefusalInsideStreamIsNamed(t *testing.T) {
 	const thought = `data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking"}]}}]}` + "\n\n"
 	for _, protocol := range []string{"messages", "chat", "responses"} {
-		_, _, err, body := runGeminiCompatTerminal(t, protocol, strings.NewReader(thought+"data: "+geminiPolicyRefusalBody+"\n\n"), 0)
+		_, _, body, err := runGeminiCompatTerminal(t, protocol, strings.NewReader(thought+"data: "+geminiPolicyRefusalBody+"\n\n"), 0)
 		require.Error(t, err)
 		require.Contains(t, body, "native_response_refused")
 		require.NotContains(t, body, `"finish_reason":"stop"`)

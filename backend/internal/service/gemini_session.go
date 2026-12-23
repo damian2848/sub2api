@@ -280,13 +280,13 @@ func normalizeStableCompatContent(content gjson.Result) string {
 	onlyText := true
 	content.ForEach(func(_, part gjson.Result) bool {
 		if part.Type == gjson.String {
-			textBuf.WriteString(part.String())
+			_, _ = textBuf.WriteString(part.String())
 			return true
 		}
 		if part.IsObject() {
 			typ := strings.ToLower(strings.TrimSpace(part.Get("type").String()))
 			if typ == "text" || typ == "input_text" || (typ == "" && part.Get("text").Exists()) {
-				textBuf.WriteString(part.Get("text").String())
+				_, _ = textBuf.WriteString(part.Get("text").String())
 				return true
 			}
 		}

@@ -19,7 +19,7 @@ type geminiCompatFailedReader struct{}
 
 func (geminiCompatFailedReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
-func runGeminiCompatTerminal(t *testing.T, protocol string, reader io.Reader, keepalive int) (*gin.Context, *geminiStreamResult, error, string) {
+func runGeminiCompatTerminal(t *testing.T, protocol string, reader io.Reader, keepalive int) (*gin.Context, *geminiStreamResult, string, error) {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -36,7 +36,7 @@ func runGeminiCompatTerminal(t *testing.T, protocol string, reader io.Reader, ke
 	case "responses":
 		result, err = s.handleOpenAIStreamingResponseFromGemini(context.Background(), c, resp, time.Now(), "gemini-test", false, geminiOpenAIForwardOptions{protocol: geminiOpenAIProtocolResponses})
 	}
-	return c, result, err, rec.Body.String()
+	return c, result, rec.Body.String(), err
 }
 
 func TestGeminiCompatTerminalFailure(t *testing.T) {
@@ -68,7 +68,7 @@ func TestGeminiCompatTerminalFailure(t *testing.T) {
 				if tt.readErr {
 					reader = io.MultiReader(reader, geminiCompatFailedReader{})
 				}
-				c, res, err, body := runGeminiCompatTerminal(t, protocol, reader, tt.keepalive)
+				c, res, body, err := runGeminiCompatTerminal(t, protocol, reader, tt.keepalive)
 				require.Error(t, err)
 				if tt.readErr {
 					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
@@ -110,7 +110,7 @@ func TestGeminiCompatTerminalFailure(t *testing.T) {
 
 func TestGeminiCompatTerminalNoUsage(t *testing.T) {
 	for _, p := range []string{"messages", "chat", "responses"} {
-		c, res, err, body := runGeminiCompatTerminal(t, p, strings.NewReader(`data: {"error":{"code":502,"message":"TRUNCATED_TOOL_CALL"}}`), 0)
+		c, res, body, err := runGeminiCompatTerminal(t, p, strings.NewReader(`data: {"error":{"code":502,"message":"TRUNCATED_TOOL_CALL"}}`), 0)
 		require.Error(t, err)
 		require.Nil(t, res)
 		require.Contains(t, body, "truncated_tool_call")
@@ -130,7 +130,7 @@ func TestGeminiCompatTerminalValidStops(t *testing.T) {
 	} {
 		for i, p := range []string{"messages", "chat", "responses"} {
 			t.Run(tt.name+"/"+p, func(t *testing.T) {
-				_, res, err, body := runGeminiCompatTerminal(t, p, strings.NewReader("data: "+tt.payload), 0)
+				_, res, body, err := runGeminiCompatTerminal(t, p, strings.NewReader("data: "+tt.payload), 0)
 				require.NoError(t, err)
 				require.True(t, res.finished)
 				require.Contains(t, body, tt.want[i])

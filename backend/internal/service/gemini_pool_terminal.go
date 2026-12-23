@@ -23,7 +23,7 @@ func readGeminiPoolFrame(reader *boundedSSELineReader) (openAICompatSSEFrame, st
 		if len(line) == 0 && raw.Len() == 0 {
 			return openAICompatSSEFrame{}, "", io.EOF
 		}
-		raw.WriteString(line)
+		_, _ = raw.WriteString(line)
 		trimmed := strings.TrimRight(line, "\r\n")
 		if trimmed != "" {
 			parser.AddLine(trimmed)
@@ -33,9 +33,9 @@ func readGeminiPoolFrame(reader *boundedSSELineReader) (openAICompatSSEFrame, st
 				// A complete JSON payload at EOF is valid even without a final
 				// separator. SSE clients still need a blank line to dispatch it.
 				if !strings.HasSuffix(raw.String(), "\n") {
-					raw.WriteByte('\n')
+					_ = raw.WriteByte('\n')
 				}
-				raw.WriteByte('\n')
+				_ = raw.WriteByte('\n')
 			}
 			frame, _ := parser.Finish()
 			return frame, raw.String(), nil

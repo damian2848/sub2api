@@ -25,7 +25,9 @@ func TestHTTPShutdownDrain(t *testing.T) {
 		release := make(chan struct{})
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "data: first\n\n")
-			w.(http.Flusher).Flush()
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -36,7 +38,7 @@ func TestHTTPShutdownDrain(t *testing.T) {
 		defer s.Close()
 		resp, err := s.Client().Get(s.URL)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		started := make(chan struct{})
 		s.Config.RegisterOnShutdown(func() { close(started) })
 		timeout := 3 * time.Second
