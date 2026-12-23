@@ -261,6 +261,8 @@ func TestTierIDToPlanType(t *testing.T) {
 		{"free-tier", "Free"},
 		{"g1-plus-tier", "Plus"},
 		{"g1-plus-monthly-tier", "Plus"},
+		{"g1-plus-lite-tier", "Plus"},
+		{"G1-Plus-Tier", "Plus"},
 		{"g1-pro-tier", "Pro"},
 		{"g1-ultra-tier", "Ultra"},
 		{"g1-ultra-lite-tier", "Ultra"},
@@ -279,15 +281,34 @@ func TestTierIDToPlanType(t *testing.T) {
 }
 
 func TestIsPaidPlanType(t *testing.T) {
-	for _, paid := range []string{"Plus", "plus", "g1-plus-tier", "g1-plus-annual-tier", "Pro", "g1-pro-tier", "G1-Pro-Plus-Tier", "Ultra", "g1-ultra-tier"} {
-		if !IsPaidPlanType(paid) {
-			t.Errorf("IsPaidPlanType(%q) = false, want true", paid)
-		}
+	tests := []struct {
+		planType string
+		want     bool
+	}{
+		{"Plus", true},
+		{" plus ", true},
+		{"Pro", true},
+		{"Ultra", true},
+		{"g1-plus-tier", true},
+		{"g1-plus-lite-tier", true},
+		{"g1-plus-annual-tier", true},
+		{"g1-pro-tier", true},
+		{"g1-pro-plus-tier", true},
+		{"G1-Pro-Plus-Tier", true},
+		{"g1-ultra-tier", true},
+		{"g1-ultra-lite-tier", true},
+		{"Free", false},
+		{"free-tier", false},
+		{"unknown-tier", false},
+		{"Abnormal", false},
+		{"", false},
 	}
-	for _, unpaid := range []string{"", "Free", "free-tier", "unknown-tier"} {
-		if IsPaidPlanType(unpaid) {
-			t.Errorf("IsPaidPlanType(%q) = true, want false", unpaid)
-		}
+	for _, tt := range tests {
+		t.Run(tt.planType, func(t *testing.T) {
+			if got := IsPaidPlanType(tt.planType); got != tt.want {
+				t.Errorf("IsPaidPlanType(%q) = %v, want %v", tt.planType, got, tt.want)
+			}
+		})
 	}
 }
 

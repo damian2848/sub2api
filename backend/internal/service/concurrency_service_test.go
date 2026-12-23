@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -210,6 +211,25 @@ func TestRollingHandoffKeepsLiveSlots(t *testing.T) {
 		startPrimaryJob(func() { started = true })
 		require.Equal(t, tc.bridge == "", started)
 	}
+}
+
+func TestProvideConcurrencyServiceStartupSlotCleanupSwitch(t *testing.T) {
+	t.Setenv(SkipStartupSlotCleanupEnv, "")
+	cfg := &config.Config{}
+	cache := &trackingConcurrencyCache{}
+	ProvideConcurrencyService(cache, nil, cfg)
+	require.Equal(t, RequestIDPrefix(), cache.cleanupPrefix, "cleans up stale slots on cold boot by default")
+
+	cfg.Gateway.Scheduling.SkipStartupSlotCleanup = true
+	cache = &trackingConcurrencyCache{}
+	ProvideConcurrencyService(cache, nil, cfg)
+	require.Empty(t, cache.cleanupPrefix, "skipped when config flag is enabled")
+
+	cfg.Gateway.Scheduling.SkipStartupSlotCleanup = false
+	t.Setenv(SkipStartupSlotCleanupEnv, "1")
+	cache = &trackingConcurrencyCache{}
+	ProvideConcurrencyService(cache, nil, cfg)
+	require.Empty(t, cache.cleanupPrefix, "skipped automatically during hot reload via supervisor env")
 }
 
 func TestAcquireAccountSlot_Success(t *testing.T) {

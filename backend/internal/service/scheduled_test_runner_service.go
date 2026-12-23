@@ -2,15 +2,23 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 )
 
 const scheduledTestDefaultMaxWorkers = 10
+
+const (
+	scheduledTestRunnerLeaderLockKey = "scheduled_test:runner"
+	// Bounded above runDuePlans' 5-minute context so a crashed holder expires cleanly.
+	scheduledTestRunnerLeaderLockTTL = 6 * time.Minute
+)
 
 // ScheduledTestRunnerService periodically scans due test plans and executes them.
 type ScheduledTestRunnerService struct {
@@ -21,6 +29,10 @@ type ScheduledTestRunnerService struct {
 	cfg            *config.Config
 	// groupTests runs the Pelican group tests on the same tick; nil disables them.
 	groupTests *PelicanGroupTestService
+
+	lockCache  LeaderLockCache
+	db         *sql.DB
+	instanceID string
 
 	cron      *cron.Cron
 	startOnce sync.Once
@@ -41,7 +53,18 @@ func NewScheduledTestRunnerService(
 		accountTestSvc: accountTestSvc,
 		rateLimitSvc:   rateLimitSvc,
 		cfg:            cfg,
+		instanceID:     uuid.NewString(),
 	}
+}
+
+// SetLeaderLock injects cross-instance mutual exclusion so blue/green workers
+// or multi-replica deployments never execute the same due test plan twice.
+func (s *ScheduledTestRunnerService) SetLeaderLock(lockCache LeaderLockCache, db *sql.DB) {
+	if s == nil {
+		return
+	}
+	s.lockCache = lockCache
+	s.db = db
 }
 
 // Start begins the cron ticker (every minute).
@@ -89,6 +112,17 @@ func (s *ScheduledTestRunnerService) Stop() {
 func (s *ScheduledTestRunnerService) runScheduled() {
 	// Delay 10s so execution lands at ~:10 of each minute instead of :00.
 	time.Sleep(10 * time.Second)
+	s.runDuePlans()
+}
+
+func (s *ScheduledTestRunnerService) runDuePlans() {
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	release, ok := tryAcquireSingletonLeaderLock(lockCtx, s.lockCache, s.db, scheduledTestRunnerLeaderLockKey, s.instanceID, scheduledTestRunnerLeaderLockTTL)
+	lockCancel()
+	if !ok {
+		return
+	}
+	defer release()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

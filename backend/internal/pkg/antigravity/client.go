@@ -241,7 +241,7 @@ func TierIDToPlanType(tierID string) string {
 		if tierID == "" {
 			return "Free"
 		}
-		// Google 新增的细分档位（如 g1-ultra-lite-tier、g1-pro-plus-tier、g1-plus-*-tier）归入对应付费档。
+		// Google 新增的细分档位（如 g1-ultra-lite-tier、g1-pro-plus-tier、g1-plus-*-tier）仍归入 Ultra / Pro / Plus。
 		if plan := paidPlanFromTierID(tierID); plan != "" {
 			return plan
 		}

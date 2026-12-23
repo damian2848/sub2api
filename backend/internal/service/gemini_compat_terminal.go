@@ -18,13 +18,14 @@ import (
 // completion. Only a candidate finish or prompt block can do so. Keep failure
 // labels bounded: neither error text nor model/tool arguments go into logs.
 type geminiCompatTerminal struct {
-	finish     string
-	tools      int
-	failure    string
-	status     int
-	readErr    error
-	errorEvent bool
-	moreArgs   bool
+	finish        string
+	tools         int
+	failure       string
+	status        int
+	readErr       error
+	errorEvent    bool
+	moreArgs      bool
+	usageCounters geminiUsageCounters
 }
 
 func (t *geminiCompatTerminal) decode(line string, usage *ClaudeUsage) ([]byte, map[string]any) {
@@ -51,7 +52,7 @@ func (t *geminiCompatTerminal) decode(line string, usage *ClaudeUsage) ([]byte, 
 		t.failure = "invalid_frame"
 		return nil, nil
 	}
-	if u := extractGeminiUsage(raw); u != nil {
+	if u := t.usageCounters.observe(raw); u != nil {
 		*usage = *u
 	}
 	if frame["error"] != nil || frame["type"] == "error" || t.errorEvent {
