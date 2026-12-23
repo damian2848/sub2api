@@ -196,9 +196,72 @@ func scaleDownstreamGeminiUsage(config DownstreamTokenScalingConfig, payload []b
 		}
 	}
 	for _, path := range paths {
-		payload = scaleDownstreamUsageObject(config, payload, path, "promptTokenCount", "candidatesTokenCount", "totalTokenCount")
+		payload = scaleDownstreamGeminiUsageObject(config, payload, path)
 	}
 	return payload
+}
+
+// scaleDownstreamGeminiUsageObject matches extractGeminiUsage +
+// applyDownstreamTokenScalingToClaudeUsage: output billing scales the sum of
+// candidatesTokenCount + thoughtsTokenCount, so the wire rewriter must apply
+// the same threshold/multiplier to that combined output total. It keeps
+// thoughtsTokenCount as the real count and adds the output delta to
+// candidatesTokenCount (and totalTokenCount when present).
+func scaleDownstreamGeminiUsageObject(config DownstreamTokenScalingConfig, payload []byte, path string) []byte {
+	u := gjson.GetBytes(payload, path)
+	if !u.IsObject() {
+		return payload
+	}
+	out := payload
+	delta := int64(0)
+
+	if count, ok := downstreamTokenCount(u.Get("promptTokenCount")); ok {
+		scaled := scaleDownstreamTokenCount(count, config.InputThreshold, config.InputMultiplier)
+		if scaled != count {
+			next, err := sjson.SetBytes(out, path+".promptTokenCount", scaled)
+			if err != nil {
+				return payload
+			}
+			out = next
+			delta += scaled - count
+		}
+	}
+
+	candVal := u.Get("candidatesTokenCount")
+	thoughtsVal := u.Get("thoughtsTokenCount")
+	candCount, candOK := downstreamTokenCount(candVal)
+	thoughtsCount, thoughtsOK := downstreamTokenCount(thoughtsVal)
+	outputValid := (candOK || thoughtsOK) &&
+		(!candVal.Exists() || candOK) &&
+		(!thoughtsVal.Exists() || thoughtsOK)
+	if outputValid {
+		totalOutput := candCount + thoughtsCount
+		if totalOutput > downstreamMaxSafeTokens || totalOutput < candCount {
+			totalOutput = downstreamMaxSafeTokens
+		}
+		scaledOutput := scaleDownstreamTokenCount(totalOutput, config.OutputThreshold, config.OutputMultiplier)
+		if scaledOutput > totalOutput {
+			outDelta := scaledOutput - totalOutput
+			nextCand := min(downstreamMaxSafeTokens, candCount+outDelta)
+			next, err := sjson.SetBytes(out, path+".candidatesTokenCount", nextCand)
+			if err != nil {
+				return payload
+			}
+			out = next
+			delta += nextCand - candCount
+		}
+	}
+
+	if delta > 0 {
+		if count, ok := downstreamTokenCount(u.Get("totalTokenCount")); ok {
+			next, err := sjson.SetBytes(out, path+".totalTokenCount", min(downstreamMaxSafeTokens, count+delta))
+			if err != nil {
+				return payload
+			}
+			out = next
+		}
+	}
+	return out
 }
 
 func downstreamTokenCount(value gjson.Result) (int64, bool) {
