@@ -745,6 +745,9 @@ type ForwardResult struct {
 	// UpstreamPriceMultiplier 是上游按实际请求端点计价相对计费模型价格的倍数（见 VertexUpstreamPriceMultiplier），
 	// 只作用于 token 费用；0 按 1 处理。
 	UpstreamPriceMultiplier float64
+	// SkipUsageRecord 标记本次转发虽向客户端透传了 2xx，但属于非计费或无有效产出的失败响应
+	//（如 countTokens、原生 Gemini 200 带内上游错误/空流/静默断流且 0 token），跳过入账与扣费。
+	SkipUsageRecord bool
 }
 
 // upstreamPriceFactor 返回 UpstreamPriceMultiplier，未设置时为 1。

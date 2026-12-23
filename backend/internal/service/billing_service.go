@@ -206,6 +206,21 @@ type UsageTokens struct {
 	ImageOutputTokens      int
 }
 
+// hasObservedTokens 报告本次请求是否观测到任意非零 token 用量。
+func (t UsageTokens) hasObservedTokens() bool {
+	return t.InputTokens > 0 ||
+		t.ImageInputTokens > 0 ||
+		t.ImageCacheReadTokens > 0 ||
+		t.OutputTokens > 0 ||
+		t.CacheCreationTokens > 0 ||
+		t.CacheReadTokens > 0 ||
+		t.CacheCreation5mTokens > 0 ||
+		t.CacheCreation1hTokens > 0 ||
+		t.CacheCreation30mTokens > 0 ||
+		t.CacheCreation12hTokens > 0 ||
+		t.ImageOutputTokens > 0
+}
+
 // CostBreakdown 费用明细
 type CostBreakdown struct {
 	InputCost                 float64 // 文本输入费用（不含图片输入，图片输入单独记入 ImageInputCost）

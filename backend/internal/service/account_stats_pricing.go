@@ -216,7 +216,7 @@ func calculateStatsCost(pricing *ChannelModelPricing, tokens UsageTokens, reques
 
 // calculatePerRequestStatsCost 按次/图片计费。
 func calculatePerRequestStatsCost(pricing *ChannelModelPricing, requestCount int) *float64 {
-	if pricing.PerRequestPrice == nil || *pricing.PerRequestPrice <= 0 {
+	if requestCount <= 0 || pricing.PerRequestPrice == nil || *pricing.PerRequestPrice <= 0 {
 		return nil
 	}
 	cost := *pricing.PerRequestPrice * float64(requestCount)
@@ -292,6 +292,10 @@ func applyAccountStatsCost(
 	requestCount := 1
 	if usageLog != nil && usageLog.ImageCount > 0 {
 		requestCount = usageLog.ImageCount
+	} else if usageLog != nil && usageLog.VideoCount > 0 {
+		requestCount = usageLog.VideoCount
+	} else if !tokens.hasObservedTokens() && totalCost <= 0 {
+		requestCount = 0
 	}
 	serviceTier := ""
 	reasoningEffort := ""
@@ -344,6 +348,10 @@ func applyAccountStatsCostWithTurns(
 	requestCount := 1
 	if usageLog != nil && usageLog.ImageCount > 0 {
 		requestCount = usageLog.ImageCount
+	} else if usageLog != nil && usageLog.VideoCount > 0 {
+		requestCount = usageLog.VideoCount
+	} else if !tokens.hasObservedTokens() && totalCost <= 0 {
+		requestCount = 0
 	}
 	serviceTier := ""
 	reasoningEffort := ""

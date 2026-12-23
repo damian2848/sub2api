@@ -1518,6 +1518,11 @@ func (s *GatewayService) calculateTokenCost(
 		gid := apiKey.Group.ID
 		resolved = s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
 	}
+	// 按次文本请求在未观测到任何 token 用量时（例如上游 200 带内错误、静默断流 EOF、空响应、0 token 拦截）
+	// 不得按次扣费；图片/音频/搜索等按次计费走各自独立分支，不经过本函数。
+	if resolved != nil && resolved.Mode == BillingModePerRequest && !tokens.hasObservedTokens() {
+		return &CostBreakdown{BillingMode: string(BillingModePerRequest)}
+	}
 
 	cost, err := s.billingService.CalculateTokenCostForRequest(TokenCostRequest{
 		Ctx:             ctx,

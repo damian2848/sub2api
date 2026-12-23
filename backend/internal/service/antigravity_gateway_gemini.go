@@ -75,12 +75,13 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		// 直接返回空值，不透传上游
 		c.JSON(http.StatusOK, map[string]any{"totalTokens": 0})
 		return &ForwardResult{
-			RequestID:    "",
-			Usage:        ClaudeUsage{},
-			Model:        originalModel,
-			Stream:       false,
-			Duration:     time.Since(startTime),
-			FirstTokenMs: nil,
+			RequestID:       "",
+			Usage:           ClaudeUsage{},
+			Model:           originalModel,
+			Stream:          false,
+			Duration:        time.Since(startTime),
+			FirstTokenMs:    nil,
+			SkipUsageRecord: true,
 		}, nil
 	default:
 		return nil, s.writeGoogleError(c, http.StatusNotFound, "Unsupported action: "+action)

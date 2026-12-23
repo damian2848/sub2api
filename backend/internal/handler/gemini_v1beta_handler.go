@@ -844,6 +844,16 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			}
 		}
 
+		// countTokens 与原生 2xx 失败/空流/静默断流且 0 token 的响应不入账、不扣费。
+		if action == "countTokens" || (result != nil && result.SkipUsageRecord) {
+			reqLog.Debug("gemini.request_completed_usage_skipped",
+				zap.Int64("account_id", account.ID),
+				zap.String("action", action),
+				zap.Int("switch_count", fs.SwitchCount),
+			)
+			return
+		}
+
 		// 使用量记录通过有界 worker 池提交，避免请求热路径创建无界 goroutine。
 		requestPayloadHash := service.HashUsageRequestPayload(body)
 		inboundEndpoint := GetInboundEndpoint(c)

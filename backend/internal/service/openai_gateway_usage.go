@@ -967,6 +967,9 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCostForResult(
 		}
 		if i == 0 && turnCost.BillingMode != "" && turnCost.BillingMode != string(BillingModeToken) {
 			bestTokens, bestTier := maxContextTurnUsageTokensAndTier(result.TurnUsages, tokens, serviceTier, capFastToStandard)
+			if !bestTokens.hasObservedTokens() && tokens.hasObservedTokens() {
+				bestTokens = tokens
+			}
 			return s.calculateOpenAIRecordUsageTokenCost(
 				ctx,
 				apiKey,
@@ -1115,10 +1118,17 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 		DisableModelLongContextPricing: modelLongContextExempt,
 	}
 	if s.resolver != nil && apiKey.Group != nil {
-		input.GroupID = &apiKey.Group.ID
+		gid := apiKey.Group.ID
+		resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
+		// 按次文本请求未观测到任何 token 用量时不得按次扣费；图/视频/音频/网页搜索走独立分支。
+		if resolved != nil && resolved.Mode == BillingModePerRequest && !tokens.hasObservedTokens() {
+			return &CostBreakdown{BillingMode: string(BillingModePerRequest)}, nil
+		}
+		input.GroupID = &gid
 		input.Group = apiKey.Group
 		input.ReasoningEffort = reasoningEffort
 		input.Resolver = s.resolver
+		input.Resolved = resolved
 	}
 	return s.billingService.CalculateCostUnified(input)
 }

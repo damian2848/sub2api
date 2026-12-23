@@ -41,8 +41,10 @@ type geminiResponseSignal struct {
 }
 
 const (
-	geminiSignalEmptyStreamReason   = "EMPTY_STREAM"
-	geminiSignalEmptyResponseReason = "EMPTY_RESPONSE"
+	geminiSignalEmptyStreamReason      = "EMPTY_STREAM"
+	geminiSignalEmptyResponseReason    = "EMPTY_RESPONSE"
+	geminiSignalIncompleteStreamReason = "INCOMPLETE_STREAM"
+	geminiSignalInvalidJSONReason      = "INVALID_JSON_RESPONSE"
 	// geminiSSEFallbackBodyLimit 是非 data 行兜底内容的收集上限，超过即放弃整段判定。
 	geminiSSEFallbackBodyLimit = 1 << 20
 )
@@ -68,8 +70,10 @@ func detectGeminiResponseSignal(payload []byte) (geminiResponseSignal, bool) {
 	if len(payload) == 0 || !geminiPayloadMayCarrySignal(payload) || !gjson.ValidBytes(payload) {
 		return geminiResponseSignal{}, false
 	}
-	if inner := gjson.GetBytes(payload, "response"); inner.Exists() && inner.IsObject() {
-		payload = []byte(inner.Raw)
+	if errObj := gjson.GetBytes(payload, "error"); !errObj.Exists() || !errObj.IsObject() {
+		if inner := gjson.GetBytes(payload, "response"); inner.Exists() && inner.IsObject() {
+			payload = []byte(inner.Raw)
+		}
 	}
 
 	if errObj := gjson.GetBytes(payload, "error"); errObj.Exists() && errObj.IsObject() {
@@ -396,25 +400,27 @@ func (s *GeminiMessagesCompatService) markGeminiEmptyResponse(c *gin.Context, ac
 
 // finalizeGeminiSSESignal 在上游 SSE 读完后做最终登记：优先登记流中优先级最高的信号；
 // 没有任何 data 事件时，兜底内容超限则放弃判定，为空登记空响应，是非 SSE 的 JSON 则对整段
-// 判定一次，整段没有信号但没有任何响应内容同样登记空响应。
-func (s *GeminiMessagesCompatService) finalizeGeminiSSESignal(c *gin.Context, account *Account, stream bool, upstreamRequestID string, best geminiResponseSignal, sawDataEvent bool, fallback *geminiSSEFallbackBody) {
+// 判定一次，整段没有信号但没有任何响应内容同样登记空响应。返回最终命中的信号类别。
+func (s *GeminiMessagesCompatService) finalizeGeminiSSESignal(c *gin.Context, account *Account, stream bool, upstreamRequestID string, best geminiResponseSignal, sawDataEvent bool, fallback *geminiSSEFallbackBody) geminiResponseSignalKind {
 	if best.Kind != geminiSignalNone {
 		s.markGeminiResponseSignal(c, account, best, stream, upstreamRequestID)
-		return
+		return best.Kind
 	}
 	if sawDataEvent || fallback.Truncated() {
-		return
+		return geminiSignalNone
 	}
 	body := fallback.Bytes()
 	if len(bytes.TrimSpace(body)) == 0 {
 		s.markGeminiEmptyResponse(c, account, stream, upstreamRequestID)
-		return
+		return geminiSignalAbnormalStop
 	}
 	if sig, ok := detectGeminiResponseSignalInBody(body); ok {
 		s.markGeminiResponseSignal(c, account, sig, stream, upstreamRequestID)
-		return
+		return sig.Kind
 	}
 	if isGeminiEmptyResponseBody(body) {
 		s.markGeminiEmptyResponse(c, account, stream, upstreamRequestID)
+		return geminiSignalAbnormalStop
 	}
+	return geminiSignalNone
 }

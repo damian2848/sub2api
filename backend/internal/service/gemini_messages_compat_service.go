@@ -1335,13 +1335,14 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				estimated := estimateGeminiCountTokens(body)
 				c.JSON(http.StatusOK, map[string]any{"totalTokens": estimated})
 				return &ForwardResult{
-					RequestID:     "",
-					Usage:         ClaudeUsage{},
-					Model:         originalModel,
-					UpstreamModel: mappedModel,
-					Stream:        false,
-					Duration:      time.Since(startTime),
-					FirstTokenMs:  nil,
+					RequestID:       "",
+					Usage:           ClaudeUsage{},
+					Model:           originalModel,
+					UpstreamModel:   mappedModel,
+					Stream:          false,
+					Duration:        time.Since(startTime),
+					FirstTokenMs:    nil,
+					SkipUsageRecord: true,
 				}, nil
 			}
 			return nil, transportErr
@@ -1415,13 +1416,14 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				estimated := estimateGeminiCountTokens(body)
 				c.JSON(http.StatusOK, map[string]any{"totalTokens": estimated})
 				return &ForwardResult{
-					RequestID:     "",
-					Usage:         ClaudeUsage{},
-					Model:         originalModel,
-					UpstreamModel: mappedModel,
-					Stream:        false,
-					Duration:      time.Since(startTime),
-					FirstTokenMs:  nil,
+					RequestID:       "",
+					Usage:           ClaudeUsage{},
+					Model:           originalModel,
+					UpstreamModel:   mappedModel,
+					Stream:          false,
+					Duration:        time.Since(startTime),
+					FirstTokenMs:    nil,
+					SkipUsageRecord: true,
 				}, nil
 			}
 			// Final attempt: surface the upstream error body (passed through below) instead of a generic retry error.
@@ -1472,6 +1474,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				Stream:          false,
 				Duration:        time.Since(startTime),
 				FirstTokenMs:    nil,
+				SkipUsageRecord: true,
 			}, nil
 		}
 
@@ -1588,6 +1591,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	var firstTokenMs *int
 	clientDisconnect := false
 	streamFinished := false
+	skipUsageRecord := action == "countTokens"
 
 	if stream {
 		streamRes, err := s.handleNativeStreamingResponse(c, resp, startTime, isOAuth, account, requestID)
@@ -1598,29 +1602,52 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
 		streamFinished = streamRes.finished
+		if streamRes.skipUsageRecord {
+			skipUsageRecord = true
+		}
 	} else {
 		if useUpstreamStream {
 			var best geminiResponseSignal
+			finished := false
 			collected, usageObj, stats, err := collectGeminiSSEObserved(s.cfg, resp.Body, isOAuth, func(rawBytes []byte) {
 				if sig, ok := detectGeminiResponseSignal(rawBytes); ok && sig.Kind > best.Kind {
 					best = sig
+				}
+				if fr := strings.ToUpper(strings.TrimSpace(geminiPrimaryCandidate(rawBytes).Get("finishReason").String())); fr != "" && fr != "FINISH_REASON_UNSPECIFIED" {
+					finished = true
 				}
 			})
 			if err != nil {
 				return nil, s.writeGoogleError(c, http.StatusBadGateway, "Failed to read upstream stream")
 			}
-			s.finalizeGeminiSSESignal(c, account, false, requestID, best, stats.dataEvents > 0, stats.fallback)
 			b, _ := json.Marshal(collected)
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(b)
 			observeGeminiImageOutputs(c, b)
-			c.Data(http.StatusOK, "application/json", b)
 			usage = usageObj
+			if best.Kind == geminiSignalNone && stats.dataEvents > 0 && !finished &&
+				!usage.hasObservedTokens() && observedGeminiImageOutputs(c) == 0 {
+				best = geminiResponseSignal{
+					Kind:    geminiSignalAbnormalStop,
+					Reason:  geminiSignalIncompleteStreamReason,
+					Message: "Gemini upstream stream ended without finishReason or usageMetadata",
+					Status:  http.StatusBadGateway,
+				}
+			}
+			finalSignal := s.finalizeGeminiSSESignal(c, account, false, requestID, best, stats.dataEvents > 0, stats.fallback)
+			c.Data(http.StatusOK, "application/json", b)
+			if !usage.hasObservedTokens() && observedGeminiImageOutputs(c) == 0 &&
+				(finalSignal == geminiSignalError || finalSignal == geminiSignalAbnormalStop) {
+				skipUsageRecord = true
+			}
 		} else {
-			usageResp, err := s.handleNativeNonStreamingResponse(c, resp, isOAuth, account, requestID)
+			usageResp, nonStreamSkipUsage, err := s.handleNativeNonStreamingResponseWithSkip(c, resp, isOAuth, account, requestID)
 			if err != nil {
 				return nil, err
 			}
 			usage = usageResp
+			if nonStreamSkipUsage {
+				skipUsageRecord = true
+			}
 		}
 	}
 
@@ -1655,6 +1682,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, cachedContentLocation),
+		SkipUsageRecord:               skipUsageRecord,
 	}, nil
 }
 
@@ -2869,6 +2897,7 @@ type geminiNativeStreamResult struct {
 	firstTokenMs     *int
 	clientDisconnect bool // 客户端在流式传输中途断开，结果为断开前已收集的部分
 	finished         bool // 断开前已收到上游 finishReason
+	skipUsageRecord  bool // 2xx 带内上游错误/空流/静默断流且无任何用量与图片产出，跳过入账扣费
 }
 
 func isGeminiInsufficientScope(headers http.Header, body []byte) bool {
@@ -2957,6 +2986,11 @@ type UpstreamHTTPResult struct {
 }
 
 func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Context, resp *http.Response, isOAuth bool, account *Account, upstreamRequestID string) (*ClaudeUsage, error) {
+	usage, _, err := s.handleNativeNonStreamingResponseWithSkip(c, resp, isOAuth, account, upstreamRequestID)
+	return usage, err
+}
+
+func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponseWithSkip(c *gin.Context, resp *http.Response, isOAuth bool, account *Account, upstreamRequestID string) (*ClaudeUsage, bool, error) {
 	if s.cfg != nil && s.cfg.Gateway.GeminiDebugResponseHeaders {
 		logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] ========== Response Headers ==========")
 		for key, values := range resp.Header {
@@ -2969,7 +3003,7 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if isOAuth {
@@ -2984,10 +3018,21 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 	}
 	observer.ObserveGemini(respBody)
 	observeGeminiImageOutputs(c, respBody)
+	finalSignal := geminiSignalNone
 	if sig, ok := detectGeminiResponseSignalInBody(respBody); ok {
 		s.markGeminiResponseSignal(c, account, sig, false, upstreamRequestID)
+		finalSignal = sig.Kind
 	} else if isGeminiEmptyResponseBody(respBody) {
 		s.markGeminiEmptyResponse(c, account, false, upstreamRequestID)
+		finalSignal = geminiSignalAbnormalStop
+	} else if !gjson.ValidBytes(bytes.TrimSpace(respBody)) {
+		s.markGeminiResponseSignal(c, account, geminiResponseSignal{
+			Kind:    geminiSignalAbnormalStop,
+			Reason:  geminiSignalInvalidJSONReason,
+			Message: "Gemini upstream returned an invalid JSON response body",
+			Status:  http.StatusBadGateway,
+		}, false, upstreamRequestID)
+		finalSignal = geminiSignalAbnormalStop
 	}
 
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
@@ -2998,10 +3043,13 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 	}
 	c.Data(resp.StatusCode, contentType, respBody)
 
-	if u := extractGeminiUsage(respBody); u != nil {
-		return u, nil
+	usage := extractGeminiUsage(respBody)
+	if usage == nil {
+		usage = &ClaudeUsage{}
 	}
-	return &ClaudeUsage{}, nil
+	skipUsageRecord := !usage.hasObservedTokens() && observedGeminiImageOutputs(c) == 0 &&
+		(finalSignal == geminiSignalError || finalSignal == geminiSignalAbnormalStop)
+	return usage, skipUsageRecord, nil
 }
 
 func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Context, resp *http.Response, startTime time.Time, isOAuth bool, account *Account, upstreamRequestID string) (*geminiNativeStreamResult, error) {
@@ -3084,7 +3132,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 					observer.ObserveGemini(rawBytes)
 					observeGeminiImageOutputs(c, rawBytes)
 
-					if gjson.GetBytes(rawBytes, "candidates.0.finishReason").String() != "" {
+					if fr := strings.ToUpper(strings.TrimSpace(geminiPrimaryCandidate(rawBytes).Get("finishReason").String())); fr != "" && fr != "FINISH_REASON_UNSPECIFIED" {
 						finished = true
 					}
 
@@ -3125,14 +3173,37 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 		}
 	}
 
-	s.finalizeGeminiSSESignal(c, account, true, upstreamRequestID, best, sawDataEvent, fallback)
+	// 上游已发出 data 分片但未给 finishReason、未给任何用量/图片且未给错误帧便静默 EOF：
+	// 按上游异常中止登记，且不进入按次/用量入账扣费。
+	if best.Kind == geminiSignalNone && sawDataEvent && !finished && !clientDisconnect &&
+		!usage.hasObservedTokens() && observedGeminiImageOutputs(c) == 0 {
+		best = geminiResponseSignal{
+			Kind:    geminiSignalAbnormalStop,
+			Reason:  geminiSignalIncompleteStreamReason,
+			Message: "Gemini upstream stream ended without finishReason or usageMetadata",
+			Status:  http.StatusBadGateway,
+		}
+	}
 
-	return &geminiNativeStreamResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnect, finished: finished}, nil
+	finalSignal := s.finalizeGeminiSSESignal(c, account, true, upstreamRequestID, best, sawDataEvent, fallback)
+	skipUsageRecord := !usage.hasObservedTokens() && observedGeminiImageOutputs(c) == 0 &&
+		(finalSignal == geminiSignalError || finalSignal == geminiSignalAbnormalStop)
+
+	return &geminiNativeStreamResult{
+		usage:            usage,
+		firstTokenMs:     firstTokenMs,
+		clientDisconnect: clientDisconnect,
+		finished:         finished,
+		skipUsageRecord:  skipUsageRecord,
+	}, nil
 }
 
 // unwrapGeminiResponse 解包 Gemini OAuth 响应中的 response 字段
 // 使用 gjson 零拷贝提取，避免完整 Unmarshal+Marshal
 func unwrapGeminiResponse(raw []byte) ([]byte, error) {
+	if outerErr := gjson.GetBytes(raw, "error"); outerErr.Exists() && outerErr.IsObject() {
+		return raw, nil
+	}
 	result := gjson.GetBytes(raw, "response")
 	if result.Exists() && result.Type == gjson.JSON {
 		return []byte(result.Raw), nil
