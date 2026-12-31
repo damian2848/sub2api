@@ -53,8 +53,8 @@ func (s *GeminiMessagesCompatService) handleUpstreamTransportError(ctx context.C
 	if geminiWebPool(account) && account.ProxyID == nil && errors.As(err, &op) && op.Op == "dial" && errors.Is(op, syscall.ECONNREFUSED) {
 		return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: geminiTransportFailoverBody, Reason: geminiWebRefused}
 	}
-	if classifyUpstreamTransportError(err) != upstreamTransportTransient {
-		tempUnscheduleAccountForTransportError(ctx, s.accountRepo, account, safeErr)
+	if cooldown := classifyUpstreamTransportError(err).cooldown(); cooldown > 0 {
+		tempUnscheduleAccountForTransportError(ctx, s.accountRepo, account, safeErr, cooldown)
 	}
 
 	return &UpstreamFailoverError{

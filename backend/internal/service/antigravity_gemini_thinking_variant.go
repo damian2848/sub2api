@@ -1,10 +1,10 @@
 package service
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/tidwall/gjson"
 )
 
 // Gemini 原生请求（/v1beta/models/{model}:generateContent 等）经 Antigravity 账号转发时，
@@ -33,15 +33,6 @@ const (
 	geminiThinkingBudgetMediumMax = 8192
 )
 
-type geminiThinkingConfigProbe struct {
-	GenerationConfig struct {
-		ThinkingConfig *struct {
-			ThinkingBudget *json.Number `json:"thinkingBudget"`
-			ThinkingLevel  string       `json:"thinkingLevel"`
-		} `json:"thinkingConfig"`
-	} `json:"generationConfig"`
-}
-
 // hasGeminiThinkingVariantSuffix 判断模型名是否已经带了思考深度后缀。
 // 已带后缀（包括 -xhigh）的模型名不再参与裸名变体解析，直接走常规映射。
 func hasGeminiThinkingVariantSuffix(model string) bool {
@@ -60,34 +51,38 @@ func trimGeminiThinkingTierSuffix(model string) (string, bool) {
 	return model, false
 }
 
-// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位。
+// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位（low/medium/high/xhigh）。
 // 解析失败或未携带 thinkingConfig 时返回 "high"。
 func geminiThinkingLevelFromBody(body []byte) string {
 	if len(body) == 0 {
 		return "high"
 	}
-	if explicit := geminiRequestedReasoningEffortForModelMapping(body); explicit != "" {
-		if explicit == "minimal" || explicit == "none" {
-			var probe geminiThinkingConfigProbe
-			if err := json.Unmarshal(body, &probe); err == nil &&
-				probe.GenerationConfig.ThinkingConfig != nil &&
-				strings.TrimSpace(probe.GenerationConfig.ThinkingConfig.ThinkingLevel) == "" &&
-				probe.GenerationConfig.ThinkingConfig.ThinkingBudget != nil {
-				if budget, err := probe.GenerationConfig.ThinkingConfig.ThinkingBudget.Float64(); err == nil && budget == 0 {
-					return "low"
-				}
-			}
-		}
-		return explicit
+	switch geminiRequestedReasoningEffortForModelMapping(body) {
+	case "none", "minimal", "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high":
+		return "high"
+	case "xhigh", "max":
+		return "xhigh"
+	default:
+		return "high"
 	}
-	return "high"
 }
 
 // geminiThinkingLevelFromClaudeBody 结合兼容层转换后的 output_config.effort 与 thinking 配置推导档位。
 // OpenAI Responses / Chat Completions 在 effort=low/minimal/none 时可能只写 output_config.effort 而不写 thinking，
 // 优先读取显式 effort 可避免裸 Gemini 模型被默认归入 high 变体。
 func geminiThinkingLevelFromClaudeBody(claudeBody []byte, thinking *antigravity.ThinkingConfig) string {
-	switch parseClaudeThinkingIntent(claudeBody).tier {
+	intent := parseClaudeThinkingIntent(claudeBody)
+	if intent.thinkingType != "disabled" {
+		switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(claudeBody, "output_config.effort").String())) {
+		case "xhigh", "max":
+			return "xhigh"
+		}
+	}
+	switch intent.tier {
 	case "minimal", "low":
 		return "low"
 	case "medium":

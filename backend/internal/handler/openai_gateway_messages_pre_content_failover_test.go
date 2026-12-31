@@ -36,16 +36,19 @@ const (
 // gets the 1-based call number.
 type preContentFailoverUpstream struct {
 	service.HTTPUpstream
-	mu      sync.Mutex
-	hits    []int64
-	respond func(call int) (*http.Response, error)
+	mu       sync.Mutex
+	hits     []int64
+	lastBody []byte
+	respond  func(call int) (*http.Response, error)
 }
 
 func (u *preContentFailoverUpstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
+	var body []byte
 	if req.Body != nil {
-		_, _ = io.Copy(io.Discard, req.Body)
+		body, _ = io.ReadAll(req.Body)
 	}
 	u.mu.Lock()
+	u.lastBody = body
 	u.hits = append(u.hits, accountID)
 	call := len(u.hits)
 	u.mu.Unlock()
@@ -80,11 +83,13 @@ type unexpectedEOFReader struct{}
 func (unexpectedEOFReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 type preContentFailoverScenario struct {
+	maxSwitches    int
 	accounts       []service.Account
 	respond        func(call int) (*http.Response, error)
 	passthrough    *service.ErrorPassthroughService
 	requestBody    string
 	targetPlatform string
+	path           string
 }
 
 type preContentFailoverAccountRepo struct {
@@ -128,6 +133,9 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 	upstream := &preContentFailoverUpstream{respond: sc.respond}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	cfg.Gateway.MaxAccountSwitches = 3
+	if sc.maxSwitches > 0 {
+		cfg.Gateway.MaxAccountSwitches = sc.maxSwitches
+	}
 	cfg.Gateway.StreamKeepaliveInterval = 1
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
@@ -164,13 +172,18 @@ func serveMessagesScenario(t *testing.T, sc preContentFailoverScenario) (*httpte
 		c.Next()
 	})
 	router.POST("/v1/messages", h.Messages)
+	router.POST("/v1/chat/completions", h.ChatCompletions)
 
 	rec := httptest.NewRecorder()
 	requestBody := sc.requestBody
 	if requestBody == "" {
 		requestBody = `{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":true}`
 	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(requestBody))
+	path := sc.path
+	if path == "" {
+		path = "/v1/messages"
+	}
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(requestBody))
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(rec, req)
 	return rec, upstream

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -36,10 +37,13 @@ const (
 	// AntigravityUserAgentCLEnv 是 Antigravity User-Agent Piper CL 变更集编号的环境变量名。
 	AntigravityUserAgentCLEnv = "ANTIGRAVITY_USER_AGENT_CL"
 
-	// DefaultUserAgentVersion 与 DefaultUserAgentCL 必须成对来自真实官方客户端构建，避免被上游 WAF 识别异常指纹。
-	// 2.38.0 <-> 1035709027 提取自官方 Antigravity Hub language_server 二进制。
-	DefaultUserAgentVersion = "2.38.0"
-	DefaultUserAgentCL      = "1035709027"
+	// DefaultUserAgentVersion 是未通过环境变量或后台设置覆盖时使用的默认版本号。
+	DefaultUserAgentVersion = "2.42.0"
+	// DefaultUserAgentBuildCL 是 DefaultUserAgentVersion 对应的官方构建 CL。
+	// CL 随版本变化，升级 DefaultUserAgentVersion 时必须同步更新。
+	DefaultUserAgentBuildCL = "1047352452"
+	// DefaultUserAgentCL 为 DefaultUserAgentBuildCL 的向后兼容别名。
+	DefaultUserAgentCL = DefaultUserAgentBuildCL
 
 	// 固定的 redirect_uri（用户需手动复制 code）
 	RedirectURI = "http://localhost:8085/callback"
@@ -68,6 +72,7 @@ var (
 
 	// knownHubVersionCLs 记录已从官方客户端校验过的 Hub 版本与 Piper CL 成对映射。
 	knownHubVersionCLs = map[string]string{
+		"2.42.0": DefaultUserAgentBuildCL,
 		"2.38.0": "1035709027",
 		"2.34.0": "1026637980",
 		"2.33.0": "1023160026",
@@ -134,10 +139,7 @@ func ResolveUserAgentCL(version string) string {
 	if cl, ok := knownHubVersionCLs[normalized]; ok {
 		return cl
 	}
-	if envUserAgentCL != "" {
-		return envUserAgentCL
-	}
-	return DefaultUserAgentCL
+	return ""
 }
 
 // GetDefaultUserAgentVersion 返回配置文件/环境变量层面的默认版本号。
@@ -170,15 +172,21 @@ func GetUserAgentVersionForContext(ctx context.Context) string {
 
 // BuildUserAgent 使用指定版本号构造官方 Hub aidev_client 完整指纹 User-Agent；版本为空或非法时回退默认值。
 func BuildUserAgent(version string) string {
-	resolved := NormalizeUserAgentVersion(version)
-	if resolved == "" {
-		resolved = defaultUserAgentVersion
+	normalized := NormalizeUserAgentVersion(version)
+	if normalized == "" {
+		normalized = defaultUserAgentVersion
 	}
-	return fmt.Sprintf(
-		"antigravity/hub/%s (aidev_client; os_type=windows; arch=amd64; cl=%s)",
-		resolved,
-		ResolveUserAgentCL(resolved),
-	)
+	return fmt.Sprintf("antigravity/hub/%s (%s)", normalized, buildUserAgentMetadata(normalized))
+}
+
+// buildUserAgentMetadata 构造 UA 括号内的元数据。
+// 仅在版本存在已知或环境变量指定的 CL 时追加 cl，避免发出不存在的版本/CL 组合。
+func buildUserAgentMetadata(version string) string {
+	metadata := fmt.Sprintf("aidev_client; os_type=%s; arch=%s", runtime.GOOS, runtime.GOARCH)
+	if cl := ResolveUserAgentCL(version); cl != "" {
+		metadata += "; cl=" + cl
+	}
+	return metadata
 }
 
 // GetUserAgentForContext 返回当前请求应使用的 User-Agent。
