@@ -184,9 +184,54 @@
               </span>
             </div>
           </div>
+          <!-- Crypto transfer details (network, exact amount, deposit address) -->
+          <div
+            v-if="isUsdt && (payAddress || cryptoAmount)"
+            data-testid="crypto-payment-details"
+            class="w-full max-w-md space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-sm dark:border-emerald-800/60 dark:bg-emerald-950/20"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-gray-500 dark:text-gray-400">{{ t('payment.qr.cryptoNetwork') }}</span>
+              <span class="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
+                {{ t(`payment.methods.${paymentType}`, paymentType) }}
+              </span>
+            </div>
+            <div v-if="cryptoAmount" class="flex items-center justify-between gap-3">
+              <span class="text-gray-500 dark:text-gray-400">{{ t('payment.qr.cryptoAmount') }}</span>
+              <div class="flex items-center gap-2">
+                <span data-testid="crypto-exact-amount" class="font-mono text-base font-bold text-emerald-700 dark:text-emerald-300">
+                  {{ cryptoAmount }} USDT
+                </span>
+                <button
+                  type="button"
+                  data-testid="copy-crypto-amount"
+                  class="rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 dark:border-emerald-700 dark:bg-dark-800 dark:text-emerald-300 dark:hover:bg-emerald-900/30"
+                  @click="copyText(cryptoAmount, 'amount')"
+                >
+                  {{ copiedField === 'amount' ? t('payment.qr.copied') : t('payment.qr.copy') }}
+                </button>
+              </div>
+            </div>
+            <div v-if="payAddress" class="space-y-1.5 border-t border-emerald-200/70 pt-2.5 dark:border-emerald-800/50">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-gray-500 dark:text-gray-400">{{ t('payment.qr.cryptoAddress') }}</span>
+                <button
+                  type="button"
+                  data-testid="copy-crypto-address"
+                  class="rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 dark:border-emerald-700 dark:bg-dark-800 dark:text-emerald-300 dark:hover:bg-emerald-900/30"
+                  @click="copyText(payAddress, 'address')"
+                >
+                  {{ copiedField === 'address' ? t('payment.qr.copied') : t('payment.qr.copy') }}
+                </button>
+              </div>
+              <p data-testid="crypto-pay-address" class="break-all rounded-lg bg-white/80 px-2.5 py-2 font-mono text-xs text-gray-900 dark:bg-dark-800/80 dark:text-gray-100">
+                {{ payAddress }}
+              </p>
+            </div>
+          </div>
           <p v-if="scanHint" class="text-center text-sm text-gray-500 dark:text-gray-400">{{ scanHint }}</p>
           <button v-if="payUrl" class="btn btn-secondary text-sm" @click="reopenPopup">
-            {{ t('payment.qr.openPayWindow') }}
+            {{ isUsdt && payAddress ? t('payment.qr.openExternalCashier') : t('payment.qr.openPayWindow') }}
           </button>
         </div>
       </div>
@@ -228,14 +273,22 @@ import { useI18n } from 'vue-i18n'
 import { usePaymentStore } from '@/stores/payment'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
-import { extractI18nErrorMessage } from '@/utils/apiError'
-import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
+import {
+  getPaymentPopupFeatures,
+  isBuiltInAlipayMethod,
+  isBuiltInWxpayMethod,
+  isBinancePayMethod,
+  isUsdtMethod,
+} from '@/components/payment/providerConfig'
 import { currencySymbol, formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import type { PaymentOrder } from '@/types/payment'
 import Icon from '@/components/icons/Icon.vue'
 import QRCode from 'qrcode'
 import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
+import binancePayIcon from '@/assets/icons/binancepay.svg'
+import usdtIcon from '@/assets/icons/usdt.svg'
 import paymentIcon from '@/assets/icons/payment.svg'
 import {
   createAlipayDeepLinkLauncher,
@@ -254,6 +307,8 @@ const props = defineProps<{
   orderType?: string
   currency?: string
   outTradeNo?: string
+  payAddress?: string
+  cryptoAmount?: string
   mobileAlipayDeepLink?: boolean
 }>()
 
@@ -273,6 +328,7 @@ const cancelling = ref(false)
 const paidOrder = ref<PaymentOrder | null>(null)
 const deepLinkState = ref<AlipayDeepLinkState>('idle')
 const deepLinkFallbackVisible = ref(false)
+const copiedField = ref<'' | 'amount' | 'address'>('')
 const paymentCurrency = computed(() => normalizePaymentCurrency(props.currency))
 const creditedAmountSymbol = currencySymbol('USD')
 const localeCode = computed(() => {
@@ -298,36 +354,48 @@ const VERIFY_RETRY_MAX_ATTEMPTS = 6
 
 const isAlipay = computed(() => isBuiltInAlipayMethod(props.paymentType))
 const isWxpay = computed(() => isBuiltInWxpayMethod(props.paymentType))
+const isBinancePay = computed(() => isBinancePayMethod(props.paymentType))
+const isUsdt = computed(() => isUsdtMethod(props.paymentType))
 const isMobileAlipayDeepLink = computed(() => props.mobileAlipayDeepLink === true && isAlipay.value && !!qrUrl.value)
 const showQRCode = computed(() => !!qrUrl.value && (!isMobileAlipayDeepLink.value || deepLinkFallbackVisible.value))
 
 const qrBorderClass = computed(() => {
   if (isAlipay.value) return 'border-[#00AEEF] bg-blue-50 dark:border-[#00AEEF]/70 dark:bg-blue-950/20'
   if (isWxpay.value) return 'border-[#2BB741] bg-green-50 dark:border-[#2BB741]/70 dark:bg-green-950/20'
+  if (isBinancePay.value) return 'border-[#F0B90B] bg-amber-50 dark:border-[#F0B90B]/70 dark:bg-amber-950/20'
+  if (isUsdt.value) return 'border-[#26A17B] bg-emerald-50 dark:border-[#26A17B]/70 dark:bg-emerald-950/20'
   return 'border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-800'
 })
 
 const qrLogoBgClass = computed(() => {
   if (isAlipay.value) return 'bg-[#00AEEF]'
   if (isWxpay.value) return 'bg-[#2BB741]'
+  if (isBinancePay.value) return 'bg-[#F0B90B]'
+  if (isUsdt.value) return 'bg-[#26A17B]'
   return 'bg-gray-400'
 })
 
 const qrLogoIcon = computed(() => {
   if (isAlipay.value) return alipayIcon
   if (isWxpay.value) return wxpayIcon
+  if (isBinancePay.value) return binancePayIcon
+  if (isUsdt.value) return usdtIcon
   return paymentIcon
 })
 
 const scanTitle = computed(() => {
   if (isAlipay.value) return t('payment.qr.scanAlipay')
   if (isWxpay.value) return t('payment.qr.scanWxpay')
+  if (isBinancePay.value) return t('payment.qr.scanBinancePay')
+  if (isUsdt.value) return t('payment.qr.scanUsdt')
   return t('payment.qr.scanToPay')
 })
 
 const scanHint = computed(() => {
   if (isAlipay.value) return t('payment.qr.scanAlipayHint')
   if (isWxpay.value) return t('payment.qr.scanWxpayHint')
+  if (isBinancePay.value) return t('payment.qr.scanBinancePayHint')
+  if (isUsdt.value) return t('payment.qr.scanUsdtHint')
   return ''
 })
 
@@ -354,6 +422,24 @@ function reopenPopup() {
     if (!win || win.closed) {
       window.location.href = props.payUrl
     }
+  }
+}
+
+let copiedResetTimer: ReturnType<typeof setTimeout> | null = null
+async function copyText(value: string, field: 'amount' | 'address') {
+  if (!value) return
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+    }
+    copiedField.value = field
+    if (copiedResetTimer) clearTimeout(copiedResetTimer)
+    copiedResetTimer = setTimeout(() => {
+      copiedField.value = ''
+      copiedResetTimer = null
+    }, 2000)
+  } catch {
+    // ignore clipboard errors in restricted contexts
   }
 }
 
@@ -398,7 +484,7 @@ function saveQRCode() {
 }
 
 async function tryRecoverPendingOrder(order: PaymentOrder): Promise<PaymentOrder> {
-  if (!isWxpay.value && !isAlipay.value) return order
+  if (!isWxpay.value && !isAlipay.value && !isBinancePay.value && !isUsdt.value) return order
   const outTradeNo = String(order.out_trade_no || '').trim()
   if (!outTradeNo) return order
   const normalizedStatus = String(order.status || '').trim().toUpperCase()
@@ -466,6 +552,12 @@ async function handleCancel() {
     cleanup()
     setOutcome('cancelled')
   } catch (err: unknown) {
+    const code = extractApiErrorCode(err)
+    if (code === 'INVALID_STATUS' || code === 'NOT_FOUND') {
+      cleanup()
+      setOutcome('cancelled')
+      return
+    }
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
     cancelling.value = false
@@ -477,6 +569,7 @@ function handleDone() { cleanup(); emit('done') }
 function cleanup() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+  if (copiedResetTimer) { clearTimeout(copiedResetTimer); copiedResetTimer = null }
   alipayLauncher?.dispose()
   alipayLauncher = null
 }

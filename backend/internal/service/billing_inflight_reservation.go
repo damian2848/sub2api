@@ -588,10 +588,19 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 	if d.resolver != nil {
 		in := PricingInput{Model: model}
 		if apiKey != nil {
+			in.UserID = apiKeyUserIDPtr(apiKey)
 			in.GroupID = apiKey.GroupID
 			in.Group = apiKey.Group
 		}
 		resolved = d.resolver.Resolve(ctx, in)
+	}
+
+	effectiveTextRate := textRate
+	effectiveImageRate := imageRate
+	isUserGroupPricing := resolved != nil && resolved.Source == PricingSourceUserGroup
+	if isUserGroupPricing {
+		effectiveTextRate = 1
+		effectiveImageRate = 1
 	}
 
 	inputTokens, outputTokens := tokenCounts(cfg, req.BodyBytes, req.MaxTokens)
@@ -623,7 +632,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			pricing, _ = d.billing.GetModelPricing(model)
 		}
 		if pricing != nil {
-			baseCost = (float64(inTok)*pricing.InputPricePerToken + float64(outTok)*pricing.OutputPricePerToken) * textRate * resolvedChannelTimeMultiplier(resolved, pricingAt)
+			baseCost = (float64(inTok)*pricing.InputPricePerToken + float64(outTok)*pricing.OutputPricePerToken) * effectiveTextRate * resolvedChannelTimeMultiplier(resolved, pricingAt)
 		}
 		if useUnifiedTurnPricing && d.billing != nil {
 			best := baseCost
@@ -631,9 +640,10 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 				costInput := CostInput{
 					Ctx:             ctx,
 					Model:           model,
+					UserID:          apiKeyUserIDPtr(apiKey),
 					Tokens:          UsageTokens{InputTokens: inTok, OutputTokens: outTok},
 					RequestCount:    1,
-					RateMultiplier:  textRate,
+					RateMultiplier:  effectiveTextRate,
 					PricingAt:       pricingAt,
 					ServiceTier:     effectiveTier,
 					ReasoningEffort: effort,
@@ -687,9 +697,9 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 	switch req.Kind {
 	case InflightEstimateImage:
 		if perRequestMode {
-			cost = maxPerRequestPrice(resolved) * float64(units) * imageRate
+			cost = maxPerRequestPrice(resolved) * float64(units) * effectiveImageRate
 		}
-		if d.billing != nil {
+		if !(isUserGroupPricing && perRequestMode) && d.billing != nil {
 			cfgImg := imagePriceConfigFromAPIKey(apiKey)
 			tiers := []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
 			if (cfgImg != nil && cfgImg.Price8K != nil) || isGeminiNanoBanana3Model(model) {
@@ -706,9 +716,9 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		}
 	case InflightEstimateVideo:
 		if perRequestMode {
-			cost = maxPerRequestPrice(resolved) * float64(units) * math.Max(textRate, imageRate)
+			cost = maxPerRequestPrice(resolved) * float64(units) * math.Max(effectiveTextRate, effectiveImageRate)
 		}
-		if d.billing != nil {
+		if !(isUserGroupPricing && perRequestMode) && d.billing != nil {
 			if b := d.billing.CalculateVideoCost(model, req.VideoResolution, units, req.VideoDurationSeconds, videoPriceConfigFromAPIKey(apiKey), math.Max(textRate, imageRate)); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}
@@ -719,18 +729,18 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			if u <= 0 {
 				u = 1
 			}
-			cost = maxPerRequestPrice(resolved) * u * textRate
+			cost = maxPerRequestPrice(resolved) * u * effectiveTextRate
 		}
-		if d.billing != nil && req.AudioUnits > 0 {
+		if !(isUserGroupPricing && perRequestMode && resolved.Mode == BillingModePerRequest) && d.billing != nil && req.AudioUnits > 0 {
 			if b := d.billing.CalculateAudioCost(req.AudioMode, req.AudioUnits, groupAudioPriceConfigFromAPIKey(apiKey), textRate); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}
 		}
 	default:
 		if perRequestMode {
-			rate := textRate
+			rate := effectiveTextRate
 			if resolved.Mode == BillingModeImage {
-				rate = imageRate
+				rate = effectiveImageRate
 			}
 			cost = maxPerRequestPrice(resolved) * float64(units) * rate
 		} else if req.Kind != InflightEstimatePerRequest {

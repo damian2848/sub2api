@@ -334,6 +334,8 @@ func (s *PaymentService) ReconcilePendingPaymentOrders(ctx context.Context) (int
 				paymentorder.PaymentTypeHasPrefix(payment.TypeAlipay+"_"),
 				paymentorder.ProviderKeyEQ(payment.TypeAlipay),
 				paymentorder.ProviderKeyHasPrefix(payment.TypeAlipay+"_"),
+				paymentorder.ProviderKeyEQ(payment.TypeBEpusdt),
+				paymentorder.ProviderKeyEQ(payment.TypeBinancePay),
 			),
 		).
 		Order(dbent.Asc(paymentorder.FieldCreatedAt)).

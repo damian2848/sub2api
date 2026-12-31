@@ -104,6 +104,39 @@ describe('decidePaymentLaunch', () => {
     expect(decision.stripeMethod).toBeUndefined()
   })
 
+  it('returns stripe_inline with preferredStripeMethod when preferInlineStripe is enabled', () => {
+    const decision = decidePaymentLaunch(createOrderResult({
+      client_secret: 'pi_secret_inline',
+    }), {
+      visibleMethod: 'stripe',
+      orderType: 'balance',
+      isMobile: false,
+      preferInlineStripe: true,
+      preferredStripeMethod: 'wechat_pay',
+    })
+
+    expect(decision.kind).toBe('stripe_inline')
+    expect(decision.stripeMethod).toBe('wechat_pay')
+    expect(decision.paymentState.stripeMethod).toBe('wechat_pay')
+  })
+
+  it('keeps inline crypto orders in qr_waiting even on mobile devices', () => {
+    const decision = decidePaymentLaunch(createOrderResult({
+      qr_code: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+      pay_address: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+      crypto_amount: '20.01',
+      pay_url: 'https://pay.example.com/pay/checkout-counter/16',
+    }), {
+      visibleMethod: 'usdt_trc20',
+      orderType: 'balance',
+      isMobile: true,
+    })
+
+    expect(decision.kind).toBe('qr_waiting')
+    expect(decision.paymentState.payAddress).toBe('TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE')
+    expect(decision.paymentState.cryptoAmount).toBe('20.01')
+  })
+
   it('uses Stripe route flow for mobile WeChat client secret', () => {
     const decision = decidePaymentLaunch(createOrderResult({
       client_secret: 'cs_test',

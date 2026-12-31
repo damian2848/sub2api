@@ -34,6 +34,9 @@ func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*M
 		ml := pcAggregateMethodLimits(pt, insts)
 		ml.DisplayName = s.pcAggregateMethodDisplayName(pt, insts)
 		ml.Currency = currency
+		if pt == payment.TypeStripe {
+			ml.SubMethods = pcAggregateStripeSubMethods(insts)
+		}
 		resp.Methods[ml.PaymentType] = ml
 	}
 	resp.GlobalMin, resp.GlobalMax = pcComputeGlobalRange(resp.Methods)
@@ -240,6 +243,26 @@ func pcGroupByPaymentType(instances []*dbent.PaymentProviderInstance) map[string
 		}
 	}
 	return typeInstances
+}
+
+// pcAggregateStripeSubMethods collects the union of configured sub-methods
+// (e.g. alipay, wxpay, card, link) across enabled Stripe provider instances.
+func pcAggregateStripeSubMethods(instances []*dbent.PaymentProviderInstance) []string {
+	seen := make(map[string]struct{}, 4)
+	out := make([]string, 0, 4)
+	for _, inst := range instances {
+		for _, raw := range splitTypes(inst.SupportedTypes) {
+			sub := strings.ToLower(strings.TrimSpace(raw))
+			if sub == "" || sub == payment.TypeStripe {
+				continue
+			}
+			if _, ok := seen[sub]; !ok {
+				seen[sub] = struct{}{}
+				out = append(out, sub)
+			}
+		}
+	}
+	return out
 }
 
 // pcInstanceTypeLimits extracts per-type limits from a provider instance.

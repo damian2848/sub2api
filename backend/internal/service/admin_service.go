@@ -65,6 +65,8 @@ type AdminService interface {
 	BatchSetGroupRateMultipliers(ctx context.Context, groupID int64, entries []GroupRateMultiplierInput) error
 	ClearGroupRPMOverrides(ctx context.Context, groupID int64) error
 	BatchSetGroupRPMOverrides(ctx context.Context, groupID int64, entries []GroupRPMOverrideInput) error
+	ClearGroupPricingOverrides(ctx context.Context, groupID int64) error
+	BatchSetGroupPricingOverrides(ctx context.Context, groupID int64, entries []GroupPricingOverrideInput) error
 	UpdateGroupSortOrders(ctx context.Context, updates []GroupSortOrderUpdate) error
 
 	// API Key management (admin)
@@ -150,9 +152,10 @@ const (
 	AdminGroupOperationBasic          AdminGroupOperation = "basic"
 	AdminGroupOperationDuplicate      AdminGroupOperation = "duplicate"
 	AdminGroupOperationCompositeRoute AdminGroupOperation = "composite_route"
-	AdminGroupOperationMultiplier     AdminGroupOperation = "multiplier"
-	AdminGroupOperationRPMOverride    AdminGroupOperation = "rpm_override"
-	AdminGroupOperationSort           AdminGroupOperation = "sort"
+	AdminGroupOperationMultiplier      AdminGroupOperation = "multiplier"
+	AdminGroupOperationRPMOverride     AdminGroupOperation = "rpm_override"
+	AdminGroupOperationPricingOverride AdminGroupOperation = "pricing_override"
+	AdminGroupOperationSort            AdminGroupOperation = "sort"
 )
 
 func ValidateSimpleModeGroupOperation(cfg *config.Config, operation AdminGroupOperation) error {

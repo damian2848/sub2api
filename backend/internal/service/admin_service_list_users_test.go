@@ -113,6 +113,18 @@ func (s *userGroupRateRepoStubForListUsers) ClearGroupRPMOverrides(_ context.Con
 	panic("unexpected ClearGroupRPMOverrides call")
 }
 
+func (s *userGroupRateRepoStubForListUsers) GetModelPricingByUserAndGroup(_ context.Context, _, _ int64) ([]ChannelModelPricing, error) {
+	panic("unexpected GetModelPricingByUserAndGroup call")
+}
+
+func (s *userGroupRateRepoStubForListUsers) SyncGroupPricingOverrides(_ context.Context, _ int64, _ []GroupPricingOverrideInput) error {
+	panic("unexpected SyncGroupPricingOverrides call")
+}
+
+func (s *userGroupRateRepoStubForListUsers) ClearGroupPricingOverrides(_ context.Context, _ int64) error {
+	panic("unexpected ClearGroupPricingOverrides call")
+}
+
 func (s *userGroupRateRepoStubForListUsers) DeleteByGroupID(_ context.Context, _ int64) error {
 	panic("unexpected DeleteByGroupID call")
 }

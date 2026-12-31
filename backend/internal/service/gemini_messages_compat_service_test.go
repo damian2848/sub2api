@@ -1311,7 +1311,7 @@ func TestGeminiStreamsRetainUsageAfterPartialMetadata(t *testing.T) {
 	const update = `data: {"usage_metadata":{"candidates_token_count":9,"prompt_token_count":null}}` + "\n\n"
 	const corrected = `data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":0,"thoughtsTokenCount":0}}` + "\n\n"
 	stream := measured + update + update + corrected + "data: [DONE]\n\n"
-	want := ClaudeUsage{InputTokens: 13, OutputTokens: 9, ImageOutputTokens: 3}
+	want := ClaudeUsage{InputTokens: 13, OutputTokens: 9, ImageOutputTokens: 3, thinkingTokensPresent: true}
 	assertGeminiStreamUsage(t, stream, want)
 }
 
@@ -1319,7 +1319,7 @@ func TestGeminiStreamsRetainUsageAfterEmptyMetadata(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	const measured = `data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":13,"cachedContentTokenCount":3,"candidatesTokenCount":4,"thoughtsTokenCount":1}}` + "\n\n"
-	want := ClaudeUsage{InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3}
+	want := ClaudeUsage{InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3, thinkingTokens: 1, thinkingTokensPresent: true}
 
 	for _, trailer := range []struct{ name, payload string }{
 		{"empty object", `{"usageMetadata":{}}`},

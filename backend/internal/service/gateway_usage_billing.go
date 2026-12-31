@@ -1259,9 +1259,11 @@ func (s *GatewayService) calculateRecordUsageCost(
 	if result.ImageCount > 0 {
 		if !imageCountBillingApplies(apiKey, result.ImageEndpoint) {
 			if resolved := s.resolveChannelPricing(ctx, billingModel, apiKey); resolved != nil && resolved.Mode == BillingModeToken {
-				// resolved 来自分组价或渠道价，是管理员配置的最终价，不叠加上游端点价格倍数。
+				// resolved 来自用户/分组价或渠道价，是管理员配置的最终价，不叠加上游端点价格倍数。
 				cost := s.calculateTokenCost(ctx, result, apiKey, billingModel, multiplier, pricingAt)
-				applyIndependentImageTokenRate(apiKey, cost, multiplier, imageMultiplier)
+				if resolved.Source != PricingSourceUserGroup {
+					applyIndependentImageTokenRate(apiKey, cost, multiplier, imageMultiplier)
+				}
 				return cost
 			}
 		}
@@ -1274,7 +1276,7 @@ func (s *GatewayService) calculateRecordUsageCost(
 			resolved.Mode == BillingModePerRequest {
 			gid := apiKey.Group.ID
 			cost, err := s.billingService.CalculateCostUnified(CostInput{
-				Ctx: ctx, Model: billingModel, GroupID: &gid, Group: apiKey.Group,
+				Ctx: ctx, Model: billingModel, UserID: apiKeyUserIDPtr(apiKey), GroupID: &gid, Group: apiKey.Group,
 				UsageUnits: result.AudioUsage.DurationOrUnits, SizeTier: result.AudioUsage.Mode,
 				RateMultiplier: multiplier, Resolver: s.resolver, Resolved: resolved,
 				ReasoningEffort: optionalStringValue(result.ReasoningEffort),
@@ -1342,7 +1344,7 @@ func channelModelPricingHasExplicitRate(chPricing *ChannelModelPricing) bool {
 // 排除纯倍率卡）的分组或渠道定价卡。用于托管模型上游对 claude-* 的门禁：只要分组/渠道显式给了
 // 单价（包括带单价的 "*" 统一计价卡），计费就走该卡而不会落入全局 Claude 目录价。
 func hasExplicitChannelOrGroupRate(resolved *ResolvedPricing) bool {
-	if resolved == nil || (resolved.Source != PricingSourceGroup && resolved.Source != PricingSourceChannel) {
+	if resolved == nil || (resolved.Source != PricingSourceUserGroup && resolved.Source != PricingSourceGroup && resolved.Source != PricingSourceChannel) {
 		return false
 	}
 	return channelModelPricingHasExplicitRate(resolved.channelPricing)
@@ -1459,21 +1461,34 @@ func (s *GatewayService) hasIdentifiedResponseModelPricing(ctx context.Context, 
 	return s.billingService.HasIdentifiedTokenPricing(model), false
 }
 
-// resolveChannelPricing 检查指定模型是否存在渠道级别定价。
-// 返回非 nil 的 ResolvedPricing 表示有渠道定价，nil 表示走默认定价路径。
+func apiKeyUserIDPtr(apiKey *APIKey) *int64 {
+	if apiKey == nil || apiKey.UserID <= 0 {
+		return nil
+	}
+	uid := apiKey.UserID
+	return &uid
+}
+
+// resolveChannelPricing 检查指定模型是否存在用户×分组/分组/渠道级别定价。
+// 返回非 nil 的 ResolvedPricing 表示有自定义定价，nil 表示走默认定价路径。
 func (s *GatewayService) resolveChannelPricing(ctx context.Context, billingModel string, apiKey *APIKey) *ResolvedPricing {
-	if s.resolver == nil || apiKey.Group == nil {
+	if s.resolver == nil || apiKey == nil || apiKey.Group == nil {
 		return nil
 	}
 	gid := apiKey.Group.ID
-	resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
-	if resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel {
+	resolved := s.resolver.Resolve(ctx, PricingInput{
+		Model:   billingModel,
+		UserID:  apiKeyUserIDPtr(apiKey),
+		GroupID: &gid,
+		Group:   apiKey.Group,
+	})
+	if resolved.Source == PricingSourceUserGroup || resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel {
 		return resolved
 	}
 	return nil
 }
 
-// calculateImageCost 计算图片生成费用：渠道级别定价优先，否则走按次计费。
+// calculateImageCost 计算图片生成费用：用户/分组/渠道级别定价优先，否则走按次计费。
 func (s *GatewayService) calculateImageCost(
 	ctx context.Context,
 	result *ForwardResult,
@@ -1484,13 +1499,13 @@ func (s *GatewayService) calculateImageCost(
 	sizeTier := NormalizeImageBillingTierOrDefault(result.ImageSize)
 	forcePerImage := imageCountBillingApplies(apiKey, result.ImageEndpoint)
 	resolved := s.resolveChannelPricing(ctx, billingModel, apiKey)
-	// 分组定价只有按次/图片模式才能按张结算。token 模式缺少 token 输入时会算出
+	// 用户/分组定价只有按次/图片模式才能按张结算。token 模式缺少 token 输入时会算出
 	// $0，必须回落到分组图片价或默认图片价，避免开关开启后图片完全免费。
-	if resolved != nil && resolved.Source == PricingSourceGroup &&
+	if resolved != nil && (resolved.Source == PricingSourceUserGroup || resolved.Source == PricingSourceGroup) &&
 		(resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage) {
 		gid := apiKey.Group.ID
 		cost, err := s.billingService.CalculateCostUnified(CostInput{
-			Ctx: ctx, Model: billingModel, GroupID: &gid, Group: apiKey.Group,
+			Ctx: ctx, Model: billingModel, UserID: apiKeyUserIDPtr(apiKey), GroupID: &gid, Group: apiKey.Group,
 			RequestCount: result.ImageCount, SizeTier: sizeTier,
 			RateMultiplier: multiplier, Resolver: s.resolver, Resolved: resolved,
 			ReasoningEffort: optionalStringValue(result.ReasoningEffort),
@@ -1592,7 +1607,7 @@ func (s *GatewayService) calculateTokenCost(
 	var resolved *ResolvedPricing
 	if s.resolver != nil && apiKey.Group != nil {
 		gid := apiKey.Group.ID
-		resolved = s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
+		resolved = s.resolver.Resolve(ctx, PricingInput{Model: billingModel, UserID: apiKeyUserIDPtr(apiKey), GroupID: &gid, Group: apiKey.Group})
 	}
 	// 按次文本请求在未观测到任何 token 用量时（例如上游 200 带内错误、静默断流 EOF、空响应、0 token 拦截）
 	// 不得按次扣费；图片/音频/搜索等按次计费走各自独立分支，不经过本函数。
@@ -1603,6 +1618,7 @@ func (s *GatewayService) calculateTokenCost(
 	cost, err := s.billingService.CalculateTokenCostForRequest(TokenCostRequest{
 		Ctx:             ctx,
 		Model:           billingModel,
+		UserID:          apiKeyUserIDPtr(apiKey),
 		Group:           apiKey.Group,
 		Tokens:          tokens,
 		RateMultiplier:  multiplier,

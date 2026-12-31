@@ -2348,8 +2348,14 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 			},
 		},
 	}
-	writeSSE(c.Writer, "message_start", messageStart)
-	flusher.Flush()
+	messageStartSent := false
+	ensureMessageStart := func() {
+		if messageStartSent {
+			return
+		}
+		messageStartSent = true
+		writeSSE(c.Writer, "message_start", messageStart)
+	}
 
 	var firstTokenMs *int
 	var usage ClaudeUsage
@@ -2443,6 +2449,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					openBlockType = "thinking"
 					openBlockIndex = nextBlockIndex
 					nextBlockIndex++
+					ensureMessageStart()
 					writeSSE(c.Writer, "content_block_start", map[string]any{
 						"type":  "content_block_start",
 						"index": openBlockIndex,
@@ -2504,6 +2511,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					openBlockType = "text"
 					openBlockIndex = nextBlockIndex
 					nextBlockIndex++
+					ensureMessageStart()
 					writeSSE(c.Writer, "content_block_start", map[string]any{
 						"type":  "content_block_start",
 						"index": openBlockIndex,
@@ -2566,6 +2574,11 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					nextBlockIndex++
 					terminal.tools++
 
+					ensureMessageStart()
+					if firstTokenMs == nil {
+						ms := int(time.Since(startTime).Milliseconds())
+						firstTokenMs = &ms
+					}
 					writeSSE(c.Writer, "content_block_start", map[string]any{
 						"type":  "content_block_start",
 						"index": openToolIndex,
@@ -2604,6 +2617,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	if terminal.finish == "" || (openToolIndex >= 0 && !terminal.validTool(seenToolJSON.seen.String())) {
 		return fail()
 	}
+	ensureMessageStart()
 	groundingInfo := grounding.Build()
 	if groundingInfo != nil && openBlockType == "text" && openBlockIndex >= 0 {
 		for _, citation := range geminiGroundingToAnthropicCitations(groundingInfo) {
@@ -3371,6 +3385,7 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 // can update the totals without adding a repeated frame twice.
 type geminiUsageCounters struct {
 	prompt, candidates, cached, thoughts, images int
+	thoughtsPresent                              bool
 }
 
 func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
@@ -3417,6 +3432,7 @@ func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
 	}
 	if thoughts.Type != gjson.Null {
 		c.thoughts = int(thoughts.Int())
+		c.thoughtsPresent = true
 	}
 	if imageTokens.Type != gjson.Null {
 		c.images = int(imageTokens.Int())
@@ -3430,6 +3446,9 @@ func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
 		OutputTokens:         c.candidates + c.thoughts,
 		CacheReadInputTokens: c.cached,
 		ImageOutputTokens:    c.images,
+		// 仅用于 OpenAI 格式的 reasoning_tokens 明细，已包含在 OutputTokens 中，不另计费。
+		thinkingTokens:        c.thoughts,
+		thinkingTokensPresent: c.thoughtsPresent,
 	}
 }
 

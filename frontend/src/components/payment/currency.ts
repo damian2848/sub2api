@@ -2,6 +2,9 @@ export const DEFAULT_PAYMENT_CURRENCY = 'CNY'
 
 const PAYMENT_CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$',
+  USDT: 'USDT ',
+  USDC: 'USDC ',
+  FDUSD: 'FDUSD ',
   CNY: '¥',
   RMB: '¥',
   EUR: '€',
@@ -21,8 +24,11 @@ const PAYMENT_CURRENCY_SYMBOLS: Record<string, string> = {
   INR: '₹',
 }
 
+const SUPPORTED_CRYPTO_CURRENCIES = new Set(['USDT', 'USDC', 'FDUSD'])
+
 export function normalizePaymentCurrency(currency?: string | null): string {
   const normalized = String(currency || '').trim().toUpperCase()
+  if (SUPPORTED_CRYPTO_CURRENCIES.has(normalized)) return normalized
   return /^[A-Z]{3}$/.test(normalized) ? normalized : DEFAULT_PAYMENT_CURRENCY
 }
 

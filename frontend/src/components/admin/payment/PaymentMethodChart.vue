@@ -45,6 +45,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { CurrencyAmounts, PaymentMethodStats } from '@/types/payment'
+import { formatPaymentAmount } from '@/components/payment/currency'
 
 const { t } = useI18n()
 
@@ -58,6 +59,11 @@ const colorMap: Record<string, string> = {
   alipay_direct: 'bg-blue-400',
   wxpay_direct: 'bg-green-400',
   stripe: 'bg-purple-500',
+  airwallex: 'bg-orange-500',
+  binancepay: 'bg-amber-500',
+  usdt_trc20: 'bg-emerald-500',
+  usdt_bep20: 'bg-teal-500',
+  usdt_polygon: 'bg-cyan-500',
 }
 
 const barColorMap: Record<string, string> = {
@@ -66,6 +72,11 @@ const barColorMap: Record<string, string> = {
   alipay_direct: 'bg-blue-400',
   wxpay_direct: 'bg-green-400',
   stripe: 'bg-purple-500',
+  airwallex: 'bg-orange-500',
+  binancepay: 'bg-amber-500',
+  usdt_trc20: 'bg-emerald-500',
+  usdt_bep20: 'bg-teal-500',
+  usdt_polygon: 'bg-cyan-500',
 }
 
 const maxAmounts = computed<CurrencyAmounts>(() => {
@@ -86,6 +97,6 @@ function barWidth(currency: string, amount: number): number {
 }
 
 function formatMoney(currency: string, amount: number): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  return formatPaymentAmount(amount, currency)
 }
 </script>

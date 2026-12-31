@@ -2028,6 +2028,7 @@ func applyChannelTokenPriceOverrides(pricing *ModelPricing, channelPricing *Chan
 type CostInput struct {
 	Ctx                       context.Context
 	Model                     string
+	UserID                    *int64 // 用于用户×分组专属定价查找
 	GroupID                   *int64 // 用于渠道定价查找
 	Group                     *Group
 	Tokens                    UsageTokens
@@ -2068,9 +2069,15 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 	if resolved == nil {
 		resolved = input.Resolver.Resolve(input.Ctx, PricingInput{
 			Model:   input.Model,
+			UserID:  input.UserID,
 			GroupID: input.GroupID,
 			Group:   input.Group,
 		})
+	}
+
+	// 用户×分组专属定价直接按配置单价实收（视为 1x，不叠乘分组或用户专属倍率）。
+	if resolved != nil && resolved.Source == PricingSourceUserGroup {
+		input.RateMultiplier = 1
 	}
 
 	// 保存时强制 > 0；若仍有负数泄漏（缓存/迁移残留），按 0 处理避免按 1x 误扣。

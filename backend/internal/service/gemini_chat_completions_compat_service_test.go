@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -270,4 +272,94 @@ func TestGeminiChatCompletionsStreamKeepalive(t *testing.T) {
 	require.Contains(t, body, ":\n\n", "expected SSE keepalive comment while upstream is idle")
 	require.Contains(t, body, `"content":"hello"`)
 	require.Contains(t, body, "data: [DONE]\n\n")
+}
+
+type firstDataTimestampRecorder struct {
+	*httptest.ResponseRecorder
+	mu           sync.Mutex
+	startedAt    time.Time
+	firstDataAt  time.Duration
+	sawFirstData bool
+}
+
+func (r *firstDataTimestampRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n, err := r.ResponseRecorder.Write(p)
+	if !r.sawFirstData && strings.Contains(r.ResponseRecorder.Body.String(), "data:") {
+		r.sawFirstData = true
+		r.firstDataAt = time.Since(r.startedAt)
+	}
+	return n, err
+}
+
+func (r *firstDataTimestampRecorder) WriteString(s string) (int, error) {
+	return r.Write([]byte(s))
+}
+
+func (r *firstDataTimestampRecorder) snapshotBody() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ResponseRecorder.Body.String()
+}
+
+func TestGeminiCompatStreamDelaysPreambleUntilFirstUpstreamToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const upstreamDelay = 120 * time.Millisecond
+
+	for _, protocol := range []string{"chat", "responses", "messages"} {
+		t.Run(protocol, func(t *testing.T) {
+			svc := &GeminiMessagesCompatService{
+				cfg: &config.Config{
+					Gateway: config.GatewayConfig{
+						MaxLineSize: defaultMaxLineSize,
+					},
+				},
+			}
+			started := time.Now()
+			rec := &firstDataTimestampRecorder{
+				ResponseRecorder: httptest.NewRecorder(),
+				startedAt:        started,
+			}
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+
+			reader, writer := io.Pipe()
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       reader,
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				switch protocol {
+				case "chat":
+					_, err = svc.handleChatCompletionsStreamingResponseFromGemini(c, resp, started, "gemini-4-neon", false, true)
+				case "responses":
+					_, err = svc.handleOpenAIStreamingResponseFromGemini(c.Request.Context(), c, resp, started, "gemini-4-neon", false, geminiOpenAIForwardOptions{protocol: geminiOpenAIProtocolResponses})
+				case "messages":
+					_, err = svc.handleStreamingResponse(c, resp, started, "gemini-4-neon")
+				}
+				done <- err
+			}()
+
+			// Upstream sends an SSE keepalive comment first; downstream must not receive
+			// premature data: frames (role:assistant / response.created / message_start).
+			_, err := io.WriteString(writer, ": keepalive\n\n")
+			require.NoError(t, err)
+			time.Sleep(upstreamDelay)
+			require.NotContains(t, rec.snapshotBody(), "data:", "must not emit premature SSE data frame before upstream first token")
+
+			_, err = io.WriteString(writer, `data: {"candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":2}}`+"\n\n")
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			require.NoError(t, <-done)
+			require.NoError(t, reader.Close())
+
+			require.True(t, rec.sawFirstData)
+			require.GreaterOrEqual(t, rec.firstDataAt, upstreamDelay-15*time.Millisecond, "downstream first SSE data frame must reflect real upstream TTFT")
+		})
+	}
 }

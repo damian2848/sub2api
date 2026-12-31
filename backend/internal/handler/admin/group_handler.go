@@ -1131,6 +1131,57 @@ func (h *GroupHandler) ClearGroupRPMOverrides(c *gin.Context) {
 	response.Success(c, gin.H{"message": "RPM overrides cleared successfully"})
 }
 
+// BatchSetGroupPricingOverridesRequest represents batch set model_pricing request
+type BatchSetGroupPricingOverridesRequest struct {
+	Entries []service.GroupPricingOverrideInput `json:"entries" binding:"required"`
+}
+
+// BatchSetGroupPricingOverrides handles batch setting user×group exclusive model_pricing in a group
+// PUT /api/v1/admin/groups/:id/pricing-overrides
+func (h *GroupHandler) BatchSetGroupPricingOverrides(c *gin.Context) {
+	if h.rejectUnsupportedSimpleModeOperation(c, "advanced") {
+		return
+	}
+	groupID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid group ID")
+		return
+	}
+
+	var req BatchSetGroupPricingOverridesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	if err := h.adminService.BatchSetGroupPricingOverrides(c.Request.Context(), groupID, req.Entries); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"message": "Pricing overrides updated successfully"})
+}
+
+// ClearGroupPricingOverrides handles clearing all user×group model_pricing for a group
+// DELETE /api/v1/admin/groups/:id/pricing-overrides
+func (h *GroupHandler) ClearGroupPricingOverrides(c *gin.Context) {
+	if h.rejectUnsupportedSimpleModeOperation(c, "advanced") {
+		return
+	}
+	groupID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid group ID")
+		return
+	}
+
+	if err := h.adminService.ClearGroupPricingOverrides(c.Request.Context(), groupID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"message": "Pricing overrides cleared successfully"})
+}
+
 // UpdateSortOrderRequest represents the request to update group sort orders
 type UpdateSortOrderRequest struct {
 	Updates []struct {

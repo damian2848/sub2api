@@ -35,10 +35,22 @@ func TestCleanGeminiNativeThoughtSignatures_ReplacesNestedThoughtSignatures(t *t
 	require.NoError(t, json.Unmarshal(cleaned, &got))
 
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_1"`)
+	require.NotContains(t, string(cleaned), `"thoughtSignature": "sig_1"`)
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_2"`)
+	require.NotContains(t, string(cleaned), `"thoughtSignature": "sig_2"`)
 	require.NotContains(t, string(cleaned), `"thoughtSignature":"sig_3"`)
-	require.Contains(t, string(cleaned), `"thoughtSignature":"`+antigravity.DummyThoughtSignature+`"`)
-	require.Contains(t, string(cleaned), `"signature":"keep_me"`)
+	require.NotContains(t, string(cleaned), `"thoughtSignature": "sig_3"`)
+	require.Contains(t, string(cleaned), antigravity.DummyThoughtSignature)
+	require.Contains(t, string(cleaned), `"keep_me"`)
+}
+
+func TestCleanGeminiNativeThoughtSignatures_PreservesStringLiteralsAndFastReject(t *testing.T) {
+	noSig := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello world"}]}]}`)
+	require.Same(t, &noSig[0], &CleanGeminiNativeThoughtSignatures(noSig)[0])
+
+	literalOnly := []byte(`{"contents":[{"role":"user","parts":[{"text":"discussion about \"thoughtSignature\": \"abc\""}]}]}`)
+	gotLiteral := CleanGeminiNativeThoughtSignatures(literalOnly)
+	require.Equal(t, string(literalOnly), string(gotLiteral))
 }
 
 func TestCleanGeminiNativeThoughtSignatures_InvalidJSONReturnsOriginal(t *testing.T) {

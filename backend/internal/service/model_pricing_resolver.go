@@ -5,14 +5,18 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
 )
 
 // PricingSource 定价来源标识
 const (
-	PricingSourceGroup    = "group"
-	PricingSourceChannel  = "channel"
-	PricingSourceLiteLLM  = "litellm"
-	PricingSourceFallback = "fallback"
+	PricingSourceUserGroup = "user_group"
+	PricingSourceGroup     = "group"
+	PricingSourceChannel   = "channel"
+	PricingSourceLiteLLM   = "litellm"
+	PricingSourceFallback  = "fallback"
 )
 
 // ResolvedPricing 统一定价解析结果
@@ -45,10 +49,11 @@ type ResolvedPricing struct {
 }
 
 // ModelPricingResolver 统一模型定价解析器。
-// 解析链：Group → Channel → LiteLLM → Fallback。
+// 解析链：UserGroup → Group → Channel → LiteLLM → Fallback。
 type ModelPricingResolver struct {
-	channelService *ChannelService
-	billingService *BillingService
+	channelService   *ChannelService
+	billingService   *BillingService
+	userGroupPricing *userGroupPricingResolver
 }
 
 // NewModelPricingResolver 创建定价解析器实例
@@ -59,18 +64,72 @@ func NewModelPricingResolver(channelService *ChannelService, billingService *Bil
 	}
 }
 
+// ProvideModelPricingResolver Wire 注入构造器，自动挂载用户×分组专属定价仓库与缓存。
+func ProvideModelPricingResolver(
+	channelService *ChannelService,
+	billingService *BillingService,
+	userGroupRateRepo UserGroupRateRepository,
+	cfg *config.Config,
+) *ModelPricingResolver {
+	r := NewModelPricingResolver(channelService, billingService)
+	r.SetUserGroupPricingRepository(userGroupRateRepo, resolveUserGroupRateCacheTTL(cfg))
+	return r
+}
+
+// SetUserGroupPricingRepository 启用用户×分组专属定价解析与缓存。
+func (r *ModelPricingResolver) SetUserGroupPricingRepository(repo UserGroupRateRepository, cacheTTL time.Duration) {
+	if r == nil || repo == nil {
+		return
+	}
+	r.userGroupPricing = newUserGroupPricingResolver(repo, cacheTTL)
+}
+
+// InvalidateUserGroupPricing 失效指定分组下所有用户的专属定价缓存。
+func (r *ModelPricingResolver) InvalidateUserGroupPricing(groupID int64) {
+	if r == nil || r.userGroupPricing == nil {
+		return
+	}
+	r.userGroupPricing.InvalidateGroup(groupID)
+}
+
 // PricingInput 定价解析输入
 type PricingInput struct {
 	Model   string
+	UserID  *int64 // nil 表示不检查用户×分组专属定价
 	GroupID *int64 // nil 表示不检查渠道
 	Group   *Group
 }
 
 // Resolve 解析模型定价。
-// 1. 获取基础定价（LiteLLM → Fallback）
-// 2. 如果指定了 GroupID，查找渠道定价并覆盖
+// 1. 若指定了 UserID 与 GroupID/Group，优先查找用户×分组专属定价
+// 2. 查找分组级 model_pricing
+// 3. 查找渠道定价
+// 4. 获取基础定价（LiteLLM → Fallback）并叠加渠道覆盖
 func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) *ResolvedPricing {
 	longContextPricingEnabled := input.Group == nil || input.Group.LongContextPricingEnabled
+	if r.userGroupPricing != nil && input.UserID != nil && *input.UserID > 0 {
+		var groupID int64
+		if input.GroupID != nil && *input.GroupID > 0 {
+			groupID = *input.GroupID
+		} else if input.Group != nil && input.Group.ID > 0 {
+			groupID = input.Group.ID
+		}
+		if groupID > 0 {
+			if userEntries := r.userGroupPricing.Resolve(ctx, *input.UserID, groupID); len(userEntries) > 0 {
+				if userPricing := matchModelPricingList(userEntries, input.Model); userPricing != nil {
+					if userPricing.BillingMode == "" || userPricing.BillingMode == BillingModeToken {
+						stripped := userPricing.Clone()
+						stripped.Intervals = nil
+						userPricing = &stripped
+					}
+					resolved := r.resolveConfiguredPricing(userPricing, input.Model, PricingSourceUserGroup)
+					resolved.longContextPricingEnabled = longContextPricingEnabled
+					return resolved
+				}
+			}
+		}
+	}
+
 	if groupPricing := matchGroupModelPricing(input.Group, input.Model); groupPricing != nil {
 		// Group token cards only override the first-tier / flat rates.
 		// Long-context ladders come from official presets, gated by the checkbox.
@@ -165,23 +224,30 @@ func matchGroupModelPricing(group *Group, model string) *ChannelModelPricing {
 	if group == nil {
 		return nil
 	}
-	if cp := matchGroupModelPricingOnce(group, model); cp != nil {
+	return matchModelPricingList(group.ModelPricing, model)
+}
+
+func matchModelPricingList(entries []ChannelModelPricing, model string) *ChannelModelPricing {
+	if len(entries) == 0 {
+		return nil
+	}
+	if cp := matchModelPricingListOnce(entries, model); cp != nil {
 		return cp
 	}
 	// 字面名（含 ":tag"）未命中时按剥 tag 名再跑一轮。通配 "prefix*" 本就能
 	// 前缀命中带 tag 名，仅 exact 需要补；字面优先，配置名本身带 tag（如
 	// bedrock 的 "-v1:0"）时字面即命中，不会走到这里。
 	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
-		return matchGroupModelPricingOnce(group, stripped)
+		return matchModelPricingListOnce(entries, stripped)
 	}
 	return nil
 }
 
-func matchGroupModelPricingOnce(group *Group, model string) *ChannelModelPricing {
+func matchModelPricingListOnce(entries []ChannelModelPricing, model string) *ChannelModelPricing {
 	model = normalizeChannelPricingModelName(model)
 	var wildcard *ChannelModelPricing
-	for i := range group.ModelPricing {
-		entry := &group.ModelPricing[i]
+	for i := range entries {
+		entry := &entries[i]
 		for _, pattern := range entry.Models {
 			normalized := normalizeChannelPricingModelName(pattern)
 			if normalized == model {

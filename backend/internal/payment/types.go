@@ -21,6 +21,11 @@ const (
 	TypeLink         PaymentType = "link"
 	TypeEasyPay      PaymentType = "easypay"
 	TypeAirwallex    PaymentType = "airwallex"
+	TypeBEpusdt      PaymentType = "bepusdt"
+	TypeUSDTBEP20    PaymentType = "usdt_bep20"
+	TypeUSDTPolygon  PaymentType = "usdt_polygon"
+	TypeUSDTTRC20    PaymentType = "usdt_trc20"
+	TypeBinancePay   PaymentType = "binancepay"
 )
 
 // Order status constants shared across payment and service layers.
@@ -89,6 +94,12 @@ func GetBasePaymentType(t string) string {
 		return TypeEasyPay
 	case t == TypeAirwallex:
 		return TypeAirwallex
+	case t == TypeBEpusdt:
+		return TypeBEpusdt
+	case t == TypeUSDTBEP20, t == TypeUSDTPolygon, t == TypeUSDTTRC20:
+		return t
+	case t == TypeBinancePay:
+		return TypeBinancePay
 	case t == TypeStripe || t == TypeCard || t == TypeLink:
 		return TypeStripe
 	case len(t) >= len(TypeAlipay) && t[:len(TypeAlipay)] == TypeAlipay:
@@ -156,6 +167,8 @@ type CreatePaymentResponse struct {
 	Currency     string                  // 服务商支付币种
 	CountryCode  string                  // 服务商收银台国家/地区代码
 	PaymentEnv   string                  // 服务商前端环境标识
+	PayAddress   string                  // 加密货币收款地址（如 BEpusdt）
+	CryptoAmount string                  // 加密货币精确转账金额（如 BEpusdt actual_amount）
 	ResultType   CreatePaymentResultType // Typed result contract for frontend flows
 	OAuth        *WechatOAuthInfo        // WeChat OAuth bootstrap payload when required
 	JSAPI        *WechatJSAPIPayload     // WeChat JSAPI invocation payload when ready

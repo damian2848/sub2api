@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import type { ChannelModelPricing } from './channels'
 import type {
   AdminGroup,
   GroupPlatform,
@@ -338,6 +339,7 @@ export interface GroupRateMultiplierEntry {
   user_status: string
   rate_multiplier?: number | null
   rpm_override?: number | null
+  model_pricing?: ChannelModelPricing[] | null
 }
 
 /**
@@ -446,6 +448,60 @@ export async function clearGroupRPMOverrides(id: number): Promise<{ message: str
 }
 
 /**
+ * Exclusive model pricing override entry for a user in a group
+ */
+export interface GroupPricingOverrideEntry {
+  user_id: number
+  user_name: string
+  user_email: string
+  user_notes: string
+  user_status: string
+  model_pricing: ChannelModelPricing[]
+}
+
+/**
+ * Get exclusive model pricing overrides for users in a group (subset of rate-multipliers endpoint).
+ */
+export async function getGroupPricingOverrides(id: number): Promise<GroupPricingOverrideEntry[]> {
+  const { data } = await apiClient.get<GroupRateMultiplierEntry[]>(
+    `/admin/groups/${id}/rate-multipliers`
+  )
+  return data
+    .filter(e => Array.isArray(e.model_pricing) && e.model_pricing.length > 0)
+    .map(e => ({
+      user_id: e.user_id,
+      user_name: e.user_name,
+      user_email: e.user_email,
+      user_notes: e.user_notes,
+      user_status: e.user_status,
+      model_pricing: e.model_pricing as ChannelModelPricing[]
+    }))
+}
+
+/**
+ * Batch set exclusive model pricing overrides for users in a group.
+ * Only touches model_pricing column; preserves rate_multiplier and rpm_override on existing rows.
+ */
+export async function batchSetGroupPricingOverrides(
+  id: number,
+  entries: Array<{ user_id: number; model_pricing: ChannelModelPricing[] }>
+): Promise<{ message: string }> {
+  const { data } = await apiClient.put<{ message: string }>(
+    `/admin/groups/${id}/pricing-overrides`,
+    { entries }
+  )
+  return data
+}
+
+/**
+ * Clear all exclusive model pricing overrides for a group (preserves rate_multiplier and rpm_override).
+ */
+export async function clearGroupPricingOverrides(id: number): Promise<{ message: string }> {
+  const { data } = await apiClient.delete<{ message: string }>(`/admin/groups/${id}/pricing-overrides`)
+  return data
+}
+
+/**
  * Get usage summary (today + yesterday + cumulative cost) for all groups
  * @returns Array of group usage summaries
  */
@@ -496,6 +552,9 @@ export const groupsAPI = {
   getGroupRPMOverrides,
   clearGroupRPMOverrides,
   batchSetGroupRPMOverrides,
+  getGroupPricingOverrides,
+  clearGroupPricingOverrides,
+  batchSetGroupPricingOverrides,
   updateSortOrder,
   getUsageSummary,
   getCapacitySummary

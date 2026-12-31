@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -52,6 +53,23 @@ func dedupeGroupRPMOverrideEntries(entries []service.GroupRPMOverrideInput) []se
 	}
 	index := make(map[int64]int, len(entries))
 	out := make([]service.GroupRPMOverrideInput, 0, len(entries))
+	for _, entry := range entries {
+		if pos, ok := index[entry.UserID]; ok {
+			out[pos] = entry
+			continue
+		}
+		index[entry.UserID] = len(out)
+		out = append(out, entry)
+	}
+	return out
+}
+
+func dedupeGroupPricingOverrideEntries(entries []service.GroupPricingOverrideInput) []service.GroupPricingOverrideInput {
+	if len(entries) < 2 {
+		return entries
+	}
+	index := make(map[int64]int, len(entries))
+	out := make([]service.GroupPricingOverrideInput, 0, len(entries))
 	for _, entry := range entries {
 		if pos, ok := index[entry.UserID]; ok {
 			out[pos] = entry
@@ -139,10 +157,10 @@ func (r *userGroupRateRepository) GetByUserIDs(ctx context.Context, userIDs []in
 	return result, nil
 }
 
-// GetByGroupID 获取指定分组下所有用户的专属配置（rate 与 rpm_override 任一非 NULL 即返回）
+// GetByGroupID 获取指定分组下所有用户的专属配置（rate、rpm_override、model_pricing 任一非 NULL 即返回）
 func (r *userGroupRateRepository) GetByGroupID(ctx context.Context, groupID int64) ([]service.UserGroupRateEntry, error) {
 	query := `
-		SELECT ugr.user_id, u.username, u.email, COALESCE(u.notes, ''), u.status, ugr.rate_multiplier, ugr.rpm_override
+		SELECT ugr.user_id, u.username, u.email, COALESCE(u.notes, ''), u.status, ugr.rate_multiplier, ugr.rpm_override, ugr.model_pricing
 		FROM user_group_rate_multipliers ugr
 		JOIN users u ON u.id = ugr.user_id AND u.deleted_at IS NULL
 		WHERE ugr.group_id = $1
@@ -159,7 +177,8 @@ func (r *userGroupRateRepository) GetByGroupID(ctx context.Context, groupID int6
 		var entry service.UserGroupRateEntry
 		var rate sql.NullFloat64
 		var rpm sql.NullInt32
-		if err := rows.Scan(&entry.UserID, &entry.UserName, &entry.UserEmail, &entry.UserNotes, &entry.UserStatus, &rate, &rpm); err != nil {
+		var pricingRaw []byte
+		if err := rows.Scan(&entry.UserID, &entry.UserName, &entry.UserEmail, &entry.UserNotes, &entry.UserStatus, &rate, &rpm, &pricingRaw); err != nil {
 			return nil, err
 		}
 		if rate.Valid {
@@ -169,6 +188,15 @@ func (r *userGroupRateRepository) GetByGroupID(ctx context.Context, groupID int6
 		if rpm.Valid {
 			v := int(rpm.Int32)
 			entry.RPMOverride = &v
+		}
+		if len(pricingRaw) > 0 {
+			var pricing []service.ChannelModelPricing
+			if err := json.Unmarshal(pricingRaw, &pricing); err != nil {
+				return nil, fmt.Errorf("unmarshal user group model_pricing (user_id=%d group_id=%d): %w", entry.UserID, groupID, err)
+			}
+			if len(pricing) > 0 {
+				entry.ModelPricing = pricing
+			}
 		}
 		result = append(result, entry)
 	}
@@ -214,6 +242,30 @@ func (r *userGroupRateRepository) GetRPMOverrideByUserAndGroup(ctx context.Conte
 	return &v, nil
 }
 
+// GetModelPricingByUserAndGroup 获取用户在特定分组的专属模型定价（NULL 或空返回 nil）
+func (r *userGroupRateRepository) GetModelPricingByUserAndGroup(ctx context.Context, userID, groupID int64) ([]service.ChannelModelPricing, error) {
+	query := `SELECT model_pricing FROM user_group_rate_multipliers WHERE user_id = $1 AND group_id = $2`
+	var pricingRaw []byte
+	err := scanSingleRow(ctx, r.sql, query, []any{userID, groupID}, &pricingRaw)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(pricingRaw) == 0 {
+		return nil, nil
+	}
+	var pricing []service.ChannelModelPricing
+	if err := json.Unmarshal(pricingRaw, &pricing); err != nil {
+		return nil, fmt.Errorf("unmarshal user group model_pricing (user_id=%d group_id=%d): %w", userID, groupID, err)
+	}
+	if len(pricing) == 0 {
+		return nil, nil
+	}
+	return pricing, nil
+}
+
 // SyncUserGroupRates 同步用户的分组专属 rate_multiplier。
 //   - 传入空 map：清空该用户所有行的 rate_multiplier；若 rpm_override 也为 NULL 则整行删除。
 //   - 值为 nil：清空对应行的 rate_multiplier（保留 rpm_override）。
@@ -228,7 +280,7 @@ func (r *userGroupRateRepository) SyncUserGroupRates(ctx context.Context, userID
 			return err
 		}
 		_, err := r.sql.ExecContext(ctx,
-			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL`,
+			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL`,
 			userID)
 		return err
 	}
@@ -254,7 +306,7 @@ func (r *userGroupRateRepository) SyncUserGroupRates(ctx context.Context, userID
 			return err
 		}
 		if _, err := r.sql.ExecContext(ctx,
-			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND group_id = ANY($2) AND rate_multiplier IS NULL AND rpm_override IS NULL`,
+			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND group_id = ANY($2) AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL`,
 			userID, pq.Array(clearGroupIDs)); err != nil {
 			return err
 		}
@@ -324,7 +376,7 @@ func (r *userGroupRateRepository) SyncGroupRateMultipliers(ctx context.Context, 
 	// 清空后若整行 NULL 则删除。
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM user_group_rate_multipliers
-		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL
+		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL
 	`, groupID); err != nil {
 		return err
 	}
@@ -351,9 +403,9 @@ func (r *userGroupRateRepository) SyncGroupRateMultipliers(ctx context.Context, 
 	return tx.Commit()
 }
 
-// SyncGroupRPMOverrides 同步分组的 rpm_override 部分（不触动 rate_multiplier）。
+// SyncGroupRPMOverrides 同步分组的 rpm_override 部分（不触动 rate_multiplier 与 model_pricing）。
 // 语义：
-//   - 未出现的用户行：rpm_override 归 NULL；若 rate_multiplier 也为 NULL 则整行删除。
+//   - 未出现的用户行：rpm_override 归 NULL；若其他专属列也都为 NULL 则整行删除。
 //   - 出现的用户行：若 RPMOverride 为 nil 则清空；非 nil 则 upsert。
 func (r *userGroupRateRepository) SyncGroupRPMOverrides(ctx context.Context, groupID int64, entries []service.GroupRPMOverrideInput) error {
 	entries = dedupeGroupRPMOverrideEntries(entries)
@@ -411,7 +463,7 @@ func (r *userGroupRateRepository) SyncGroupRPMOverrides(ctx context.Context, gro
 	// 清空后若整行 NULL 则删除。
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM user_group_rate_multipliers
-		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL
+		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL
 	`, groupID); err != nil {
 		return err
 	}
@@ -443,7 +495,105 @@ func (r *userGroupRateRepository) ClearGroupRPMOverrides(ctx context.Context, gr
 	}
 	_, err := r.sql.ExecContext(ctx, `
 		DELETE FROM user_group_rate_multipliers
-		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL
+		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL
+	`, groupID)
+	return err
+}
+
+// SyncGroupPricingOverrides 同步分组的 model_pricing 部分（不触动 rate_multiplier 与 rpm_override）。
+// 语义：
+//   - 未出现的用户行：model_pricing 归 NULL；若其他专属列也都为 NULL 则整行删除。
+//   - 出现的用户行：若 ModelPricing 为空则清空；非空则 upsert。
+func (r *userGroupRateRepository) SyncGroupPricingOverrides(ctx context.Context, groupID int64, entries []service.GroupPricingOverrideInput) error {
+	entries = dedupeGroupPricingOverrideEntries(entries)
+
+	keepUserIDs := make([]int64, 0, len(entries))
+	var clearUserIDs []int64
+	upsertUserIDs := make([]int64, 0, len(entries))
+	upsertValues := make([]string, 0, len(entries))
+	for _, e := range entries {
+		keepUserIDs = append(keepUserIDs, e.UserID)
+		if len(e.ModelPricing) == 0 {
+			clearUserIDs = append(clearUserIDs, e.UserID)
+			continue
+		}
+		raw, err := json.Marshal(e.ModelPricing)
+		if err != nil {
+			return fmt.Errorf("marshal user group model_pricing (user_id=%d group_id=%d): %w", e.UserID, groupID, err)
+		}
+		upsertUserIDs = append(upsertUserIDs, e.UserID)
+		upsertValues = append(upsertValues, string(raw))
+	}
+
+	tx, err := r.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if len(keepUserIDs) == 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE user_group_rate_multipliers
+			SET model_pricing = NULL, updated_at = NOW()
+			WHERE group_id = $1
+		`, groupID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE user_group_rate_multipliers
+			SET model_pricing = NULL, updated_at = NOW()
+			WHERE group_id = $1 AND user_id <> ALL($2)
+		`, groupID, pq.Array(keepUserIDs)); err != nil {
+			return err
+		}
+	}
+
+	if len(clearUserIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE user_group_rate_multipliers
+			SET model_pricing = NULL, updated_at = NOW()
+			WHERE group_id = $1 AND user_id = ANY($2)
+		`, groupID, pq.Array(clearUserIDs)); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM user_group_rate_multipliers
+		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL
+	`, groupID); err != nil {
+		return err
+	}
+
+	if len(upsertUserIDs) > 0 {
+		now := time.Now()
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO user_group_rate_multipliers (user_id, group_id, model_pricing, created_at, updated_at)
+			SELECT data.user_id, $1::bigint, data.model_pricing::jsonb, $2::timestamptz, $2::timestamptz
+			FROM unnest($3::bigint[], $4::text[]) AS data(user_id, model_pricing)
+			ON CONFLICT (user_id, group_id)
+			DO UPDATE SET model_pricing = EXCLUDED.model_pricing, updated_at = EXCLUDED.updated_at
+		`, groupID, now, pq.Array(upsertUserIDs), pq.Array(upsertValues)); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+// ClearGroupPricingOverrides 清空指定分组所有行的 model_pricing。
+func (r *userGroupRateRepository) ClearGroupPricingOverrides(ctx context.Context, groupID int64) error {
+	if _, err := r.sql.ExecContext(ctx, `
+		UPDATE user_group_rate_multipliers
+		SET model_pricing = NULL, updated_at = NOW()
+		WHERE group_id = $1
+	`, groupID); err != nil {
+		return err
+	}
+	_, err := r.sql.ExecContext(ctx, `
+		DELETE FROM user_group_rate_multipliers
+		WHERE group_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL AND model_pricing IS NULL
 	`, groupID)
 	return err
 }

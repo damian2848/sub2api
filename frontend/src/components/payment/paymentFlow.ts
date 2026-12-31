@@ -16,14 +16,27 @@ const VISIBLE_METHOD_ALIASES = {
   wxpay_direct: 'wxpay',
   stripe: 'stripe',
   airwallex: 'airwallex',
+  binancepay: 'binancepay',
+  usdt_trc20: 'usdt_trc20',
+  usdt_bep20: 'usdt_bep20',
+  usdt_polygon: 'usdt_polygon',
 } as const
 
-export type VisiblePaymentMethod = 'alipay' | 'wxpay' | 'stripe' | 'airwallex'
-export type StripeVisibleMethod = 'alipay' | 'wechat_pay'
+export type VisiblePaymentMethod =
+  | 'alipay'
+  | 'wxpay'
+  | 'stripe'
+  | 'airwallex'
+  | 'binancepay'
+  | 'usdt_trc20'
+  | 'usdt_bep20'
+  | 'usdt_polygon'
+export type StripeVisibleMethod = 'alipay' | 'wechat_pay' | 'card'
 export type PaymentLaunchKind =
   | 'qr_waiting'
   | 'alipay_deep_link'
   | 'redirect_waiting'
+  | 'stripe_inline'
   | 'stripe_popup'
   | 'stripe_route'
   | 'airwallex_route'
@@ -44,6 +57,9 @@ export interface PaymentRecoverySnapshot {
   currency: string
   countryCode: string
   paymentEnv: string
+  payAddress?: string
+  cryptoAmount?: string
+  stripeMethod?: StripeVisibleMethod | ''
   payAmount: number
   orderType: OrderType | ''
   paymentMode: string
@@ -61,6 +77,10 @@ export interface PaymentLaunchContext {
   forceQRCode?: boolean
   /** When true, the new mobile Alipay precreate flow takes priority over forceQRCode */
   mobilePrecreateDeepLink?: boolean
+  /** When true, render Stripe payment inline on the checkout page instead of popup/route */
+  preferInlineStripe?: boolean
+  /** Optional Stripe sub-method chosen by the user in the two-step selector */
+  preferredStripeMethod?: StripeVisibleMethod | ''
   now?: number
   stripePopupUrl?: string
   stripeRouteUrl?: string
@@ -164,6 +184,8 @@ export function decidePaymentLaunch(
     currency: result.currency || '',
     countryCode: result.country_code || '',
     paymentEnv: result.payment_env || '',
+    payAddress: result.pay_address || '',
+    cryptoAmount: result.crypto_amount || '',
     payAmount: result.pay_amount,
     orderType: context.orderType,
     paymentMode: (result.payment_mode || '').trim(),
@@ -183,16 +205,25 @@ export function decidePaymentLaunch(
     // visibleMethod === 'stripe' means the user clicked the dedicated Stripe button
     // and should land on the full Payment Element to choose a sub-method themselves.
     const isStripeButton = visibleMethod === 'stripe'
-    const stripeMethod: StripeVisibleMethod | undefined = isStripeButton
-      ? undefined
-      : visibleMethod === 'wxpay' ? 'wechat_pay' : 'alipay'
+    const explicitStripeMethod = context.preferredStripeMethod || undefined
+    const stripeMethod: StripeVisibleMethod | undefined = explicitStripeMethod
+      ?? (isStripeButton
+        ? undefined
+        : visibleMethod === 'wxpay' ? 'wechat_pay' : 'alipay')
+    if (context.preferInlineStripe) {
+      const paymentState: PaymentRecoverySnapshot = {
+        ...baseState,
+        stripeMethod: stripeMethod || '',
+      }
+      return { kind: 'stripe_inline', paymentState, recovery: paymentState, stripeMethod }
+    }
     const kind: PaymentLaunchKind = stripeMethod === 'alipay' && !context.isMobile
       ? 'stripe_popup'
       : 'stripe_route'
     const payUrl = kind === 'stripe_popup'
       ? context.stripePopupUrl || context.stripeRouteUrl || ''
       : context.stripeRouteUrl || context.stripePopupUrl || ''
-    const paymentState = { ...baseState, payUrl }
+    const paymentState: PaymentRecoverySnapshot = { ...baseState, payUrl, stripeMethod: stripeMethod || '' }
     return { kind, paymentState, recovery: paymentState, stripeMethod }
   }
 
@@ -220,10 +251,16 @@ export function decidePaymentLaunch(
   const effectiveMobile = (context.forceQRCode && !context.mobilePrecreateDeepLink && visibleMethod === 'alipay')
     ? false
     : context.isMobile
-  const prefersRedirect = normalizedPaymentMode === 'redirect'
+  // Inline crypto orders (e.g. BEpusdt with payAddress + qrCode) always render inline
+  // on both desktop and mobile instead of redirecting away to an external cashier.
+  const isInlineCryptoOrder = Boolean(baseState.payAddress && baseState.qrCode)
+  const prefersRedirect = !isInlineCryptoOrder && (
+    normalizedPaymentMode === 'redirect'
     || normalizedPaymentMode === 'popup'
     || (effectiveMobile && !!baseState.payUrl)
-  const prefersQr = normalizedPaymentMode === 'qrcode'
+  )
+  const prefersQr = isInlineCryptoOrder
+    || normalizedPaymentMode === 'qrcode'
     || normalizedPaymentMode === 'native'
     || (!prefersRedirect && !!baseState.qrCode)
 
@@ -323,6 +360,11 @@ export function readPaymentRecoverySnapshot(
       currency: parsed.currency || '',
       countryCode: parsed.countryCode || '',
       paymentEnv: parsed.paymentEnv || '',
+      payAddress: typeof parsed.payAddress === 'string' ? parsed.payAddress : '',
+      cryptoAmount: typeof parsed.cryptoAmount === 'string' ? parsed.cryptoAmount : '',
+      stripeMethod: parsed.stripeMethod === 'alipay' || parsed.stripeMethod === 'wechat_pay' || parsed.stripeMethod === 'card'
+        ? parsed.stripeMethod
+        : '',
       payAmount: parsed.payAmount,
       orderType: parsed.orderType === 'subscription' ? 'subscription' : 'balance',
       paymentMode: parsed.paymentMode,

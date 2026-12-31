@@ -147,6 +147,20 @@
     @apply dark:shadow-[#2BB741]/20;
   }
 
+  .btn-usdt {
+    @apply bg-[#26A17B] text-white shadow-md shadow-[#26A17B]/25;
+    @apply hover:bg-[#208a69] hover:shadow-lg hover:shadow-[#26A17B]/30;
+    @apply active:bg-[#1a7457];
+    @apply dark:shadow-[#26A17B]/20;
+  }
+
+  .btn-binancepay {
+    @apply bg-[#F0B90B] text-gray-950 shadow-md shadow-[#F0B90B]/25;
+    @apply hover:bg-[#d9a608] hover:shadow-lg hover:shadow-[#F0B90B]/30;
+    @apply active:bg-[#c29407];
+    @apply dark:shadow-[#F0B90B]/20;
+  }
+
   .btn-sm {
     @apply rounded-lg px-3 py-1.5 text-xs;
   }

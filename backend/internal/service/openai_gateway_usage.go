@@ -1121,11 +1121,13 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 	}
 	if s.resolver != nil && apiKey.Group != nil {
 		gid := apiKey.Group.ID
-		resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
+		userID := apiKeyUserIDPtr(apiKey)
+		resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, UserID: userID, GroupID: &gid, Group: apiKey.Group})
 		// 按次文本请求未观测到任何 token 用量时不得按次扣费；图/视频/音频/网页搜索走独立分支。
 		if resolved != nil && resolved.Mode == BillingModePerRequest && !tokens.hasObservedTokens() {
 			return &CostBreakdown{BillingMode: string(BillingModePerRequest)}, nil
 		}
+		input.UserID = userID
 		input.GroupID = &gid
 		input.Group = apiKey.Group
 		input.ReasoningEffort = reasoningEffort
@@ -1144,11 +1146,11 @@ func (s *OpenAIGatewayService) calculateOpenAIImageCost(
 ) *CostBreakdown {
 	sizeTier := NormalizeImageBillingTierOrDefault(result.ImageSize)
 	resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey)
-	if resolved != nil && resolved.Source == PricingSourceGroup &&
+	if resolved != nil && (resolved.Source == PricingSourceUserGroup || resolved.Source == PricingSourceGroup) &&
 		(resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage) {
 		gid := apiKey.Group.ID
 		cost, err := s.billingService.CalculateCostUnified(CostInput{
-			Ctx: ctx, Model: billingModel, GroupID: &gid, Group: apiKey.Group,
+			Ctx: ctx, Model: billingModel, UserID: apiKeyUserIDPtr(apiKey), GroupID: &gid, Group: apiKey.Group,
 			RequestCount: result.ImageCount, SizeTier: sizeTier,
 			RateMultiplier: multiplier, Resolver: s.resolver, Resolved: resolved,
 			ReasoningEffort: optionalStringValue(result.ReasoningEffort),
@@ -1206,15 +1208,24 @@ func (s *OpenAIGatewayService) calculateOpenAIVideoCost(
 	resolution := NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
 	durationSeconds := NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds)
 	resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey)
-	if resolved != nil && resolved.Source == PricingSourceGroup && resolved.Mode == BillingModeVideo {
+	if resolved != nil &&
+		((resolved.Source == PricingSourceUserGroup && (resolved.Mode == BillingModeVideo || resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage)) ||
+			(resolved.Source == PricingSourceGroup && resolved.Mode == BillingModeVideo)) {
 		gid := apiKey.Group.ID
+		units := float64(videoCount)
+		if resolved.Mode == BillingModeVideo {
+			units = float64(videoCount * durationSeconds)
+		}
 		cost, err := s.billingService.CalculateCostUnified(CostInput{
-			Ctx: ctx, Model: billingModel, GroupID: &gid, Group: apiKey.Group,
-			UsageUnits: float64(videoCount * durationSeconds), SizeTier: resolution,
+			Ctx: ctx, Model: billingModel, UserID: apiKeyUserIDPtr(apiKey), GroupID: &gid, Group: apiKey.Group,
+			RequestCount: videoCount, UsageUnits: units, SizeTier: resolution,
 			RateMultiplier: multiplier, Resolver: s.resolver, Resolved: resolved,
 			ReasoningEffort: optionalStringValue(result.ReasoningEffort),
 		})
 		if err == nil {
+			if resolved.Mode != BillingModeVideo {
+				cost.BillingMode = string(BillingModeVideo)
+			}
 			return cost
 		}
 	}
@@ -1366,8 +1377,13 @@ func (s *OpenAIGatewayService) resolveOpenAIChannelPricing(ctx context.Context, 
 		return nil
 	}
 	gid := apiKey.Group.ID
-	resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
-	if resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel {
+	resolved := s.resolver.Resolve(ctx, PricingInput{
+		Model:   billingModel,
+		UserID:  apiKeyUserIDPtr(apiKey),
+		GroupID: &gid,
+		Group:   apiKey.Group,
+	})
+	if resolved.Source == PricingSourceUserGroup || resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel {
 		return resolved
 	}
 	return nil

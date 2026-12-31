@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   PAYMENT_CURRENCY_OPTIONS,
+  BEPUSDT_CURRENCY_OPTIONS,
+  BINANCEPAY_CURRENCY_OPTIONS,
   PROVIDER_CONFIG_FIELDS,
+  PROVIDER_SUPPORTED_TYPES,
+  PROVIDER_CALLBACK_PATHS,
+  WEBHOOK_PATHS,
   isBuiltInAlipayMethod,
   isBuiltInWxpayMethod,
+  isUsdtMethod,
+  isBinancePayMethod,
   parseEasyPayCustomMethods,
   serializeEasyPayCustomMethods,
 } from '@/components/payment/providerConfig'
@@ -91,5 +98,31 @@ describe('built-in payment method helpers', () => {
     expect(isBuiltInWxpayMethod('wxpay')).toBe(true)
     expect(isBuiltInWxpayMethod('wxpay_direct')).toBe(true)
     expect(isBuiltInWxpayMethod('card_wxpay')).toBe(false)
+
+    expect(isUsdtMethod('usdt_trc20')).toBe(true)
+    expect(isUsdtMethod('usdt_bep20')).toBe(true)
+    expect(isUsdtMethod('usdt_polygon')).toBe(true)
+    expect(isUsdtMethod('binancepay')).toBe(false)
+    expect(isBinancePayMethod('binancepay')).toBe(true)
+  })
+})
+
+describe('PROVIDER_CONFIG_FIELDS.bepusdt & binancepay', () => {
+  it('configures BEpusdt networks, webhook path, and fields', () => {
+    expect(PROVIDER_SUPPORTED_TYPES.bepusdt).toEqual(['usdt_trc20', 'usdt_bep20', 'usdt_polygon'])
+    expect(WEBHOOK_PATHS.bepusdt).toBe('/api/v1/payment/webhook/bepusdt')
+    expect(PROVIDER_CALLBACK_PATHS.bepusdt?.notifyUrl).toBe('/api/v1/payment/webhook/bepusdt')
+    expect(findField('bepusdt', 'apiToken')?.sensitive).toBe(true)
+    expect(findField('bepusdt', 'currency')?.defaultValue).toBe('CNY')
+    expect(findField('bepusdt', 'currency')?.options).toBe(BEPUSDT_CURRENCY_OPTIONS)
+  })
+
+  it('configures Binance Pay webhook path, defaults, and fields', () => {
+    expect(PROVIDER_SUPPORTED_TYPES.binancepay).toEqual(['binancepay'])
+    expect(WEBHOOK_PATHS.binancepay).toBe('/api/v1/payment/webhook/binancepay')
+    expect(findField('binancepay', 'secretKey')?.sensitive).toBe(true)
+    expect(findField('binancepay', 'apiBase')?.defaultValue).toBe('https://bpay.binanceapi.com')
+    expect(findField('binancepay', 'currency')?.defaultValue).toBe('USDT')
+    expect(findField('binancepay', 'currency')?.options).toBe(BINANCEPAY_CURRENCY_OPTIONS)
   })
 })

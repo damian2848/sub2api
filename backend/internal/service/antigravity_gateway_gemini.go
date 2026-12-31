@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // ForwardGemini 转发 Gemini 协议请求
@@ -555,9 +556,40 @@ func normalizeGeminiResponseSchema(payload map[string]any) bool {
 	return changed
 }
 
+func geminiBodyHasEmptyParts(body []byte) bool {
+	contents := gjson.GetBytes(body, "contents")
+	if !contents.IsArray() {
+		return false
+	}
+	foundEmpty := false
+	contents.ForEach(func(_, item gjson.Result) bool {
+		if !item.IsObject() {
+			return true
+		}
+		parts := item.Get("parts")
+		if parts.Exists() && parts.IsArray() {
+			hasElem := false
+			parts.ForEach(func(_, _ gjson.Result) bool {
+				hasElem = true
+				return false
+			})
+			if !hasElem {
+				foundEmpty = true
+				return false
+			}
+		}
+		return true
+	})
+	return foundEmpty
+}
+
 // filterEmptyPartsFromGeminiRequest 过滤掉 parts 为空的消息
 // Gemini API 不接受空 parts，需要在请求前过滤
 func filterEmptyPartsFromGeminiRequest(body []byte) ([]byte, error) {
+	if gjson.ValidBytes(body) && !geminiBodyHasEmptyParts(body) {
+		return body, nil
+	}
+
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err

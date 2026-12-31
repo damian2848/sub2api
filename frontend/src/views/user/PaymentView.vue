@@ -14,7 +14,25 @@
         </div>
         <!-- Payment in progress (shared by recharge and subscription) -->
         <template v-if="paymentPhase === 'paying'">
+          <StripePaymentInline
+            v-if="isInlineStripePayment"
+            :order-id="paymentState.orderId"
+            :amount="paymentState.amount"
+            :pay-amount="paymentState.payAmount"
+            :client-secret="paymentState.clientSecret"
+            :order-type="paymentState.orderType || 'balance'"
+            :publishable-key="checkout.stripe_publishable_key || ''"
+            :currency="paymentState.currency || selectedCurrency"
+            :stripe-method="paymentState.stripeMethod || ''"
+            :out-trade-no="paymentState.outTradeNo"
+            :resume-token="paymentState.resumeToken"
+            @back="onPaymentDone"
+            @done="onPaymentDone"
+            @success="onPaymentSuccess"
+            @settled="onPaymentSettled"
+          />
           <PaymentStatusPanel
+            v-else
             :order-id="paymentState.orderId"
             :amount="paymentState.amount"
             :pay-amount="paymentState.payAmount"
@@ -25,6 +43,8 @@
             :order-type="paymentState.orderType"
             :currency="paymentState.currency || selectedCurrency"
             :out-trade-no="paymentState.outTradeNo"
+            :pay-address="paymentState.payAddress"
+            :crypto-amount="paymentState.cryptoAmount"
             :mobile-alipay-deep-link="paymentState.alipayMobilePrecreateDeepLink"
             @done="onPaymentDone"
             @success="onPaymentSuccess"
@@ -73,7 +93,9 @@
               <PaymentMethodSelector
                 :methods="methodOptions"
                 :selected="selectedMethod"
+                :selected-stripe-method="selectedStripeMethod"
                 @select="selectedMethod = $event"
+                @select-channel="handleChannelSelect"
               />
             </div>
             <div v-if="validAmount > 0" class="card p-6">
@@ -176,7 +198,9 @@
                 <PaymentMethodSelector
                   :methods="subMethodOptions"
                   :selected="selectedMethod"
+                  :selected-stripe-method="selectedStripeMethod"
                   @select="selectedMethod = $event"
+                  @select-channel="handleChannelSelect"
                 />
               </div>
               <div v-if="feeRate > 0 && selectedPlan.price > 0" class="card p-6">
@@ -299,7 +323,13 @@ import { formatBalanceRechargeMultiplier, formatRechargeBonusNumber, normalizeRe
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AmountInput from '@/components/payment/AmountInput.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
-import { METHOD_ORDER, getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import {
+  METHOD_ORDER,
+  isBuiltInAlipayMethod,
+  isBuiltInWxpayMethod,
+  isBinancePayMethod,
+  isUsdtMethod,
+} from '@/components/payment/providerConfig'
 import {
   PAYMENT_RECOVERY_STORAGE_KEY,
   buildCreateOrderPayload,
@@ -309,15 +339,17 @@ import {
   normalizeVisibleMethod,
   readPaymentRecoverySnapshot,
   type PaymentRecoverySnapshot,
+  type StripeVisibleMethod,
   writePaymentRecoverySnapshot,
 } from '@/components/payment/paymentFlow'
 import { platformAccentBarClass, platformBadgeLightClass, platformBadgeClass, platformTextClass, platformLabel } from '@/utils/platformColors'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import PaymentStatusPanel from '@/components/payment/PaymentStatusPanel.vue'
+import StripePaymentInline from '@/components/payment/StripePaymentInline.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { DEFAULT_PAYMENT_CURRENCY, formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import { planValiditySuffix as validitySuffixOf } from '@/components/payment/validity'
-import type { PaymentMethodOption } from '@/components/payment/PaymentMethodSelector.vue'
+import type { ChannelSelectionPayload, PaymentMethodOption } from '@/components/payment/PaymentMethodSelector.vue'
 import { buildPaymentErrorToastMessage, describePaymentScenarioError } from './paymentUx'
 import { hasWechatResumeQuery, parseWechatResumeRoute, stripWechatResumeQuery } from './paymentWechatResume'
 
@@ -353,6 +385,7 @@ const errorHintMessage = ref('')
 const activeTab = ref<'recharge' | 'subscription'>('recharge')
 const amount = ref<number | null>(null)
 const selectedMethod = ref('')
+const selectedStripeMethod = ref<StripeVisibleMethod | ''>('')
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 const previewImage = ref('')
 
@@ -388,6 +421,9 @@ function emptyPaymentState(): PaymentRecoverySnapshot {
     currency: '',
     countryCode: '',
     paymentEnv: '',
+    payAddress: '',
+    cryptoAmount: '',
+    stripeMethod: '',
     payAmount: 0,
     orderType: '',
     paymentMode: '',
@@ -433,6 +469,18 @@ async function invokeWechatJsapiPayment(payload: Record<string, unknown>): Promi
 }
 
 const paymentState = ref<PaymentRecoverySnapshot>(emptyPaymentState())
+const isInlineStripePayment = computed(() =>
+  Boolean(
+    paymentState.value.clientSecret
+    && paymentState.value.paymentType !== 'airwallex'
+    && checkout.value.stripe_publishable_key,
+  ),
+)
+
+function handleChannelSelect(payload: ChannelSelectionPayload) {
+  selectedMethod.value = payload.type
+  selectedStripeMethod.value = payload.type === 'stripe' ? (payload.stripeMethod || '') : ''
+}
 
 function persistRecoverySnapshot(snapshot: PaymentRecoverySnapshot) {
   if (typeof window === 'undefined' || !snapshot.orderId) return
@@ -679,6 +727,7 @@ const methodOptions = computed<PaymentMethodOption[]>(() =>
     return {
       type,
       display_name: ml?.display_name,
+      sub_methods: ml?.sub_methods,
       fee_rate: ml?.fee_rate ?? 0,
       available: ml?.available !== false && amountFitsMethod(payBaseAmount.value, type),
     }
@@ -750,6 +799,7 @@ const subMethodOptions = computed<PaymentMethodOption[]>(() => {
     return {
       type,
       display_name: ml?.display_name,
+      sub_methods: ml?.sub_methods,
       fee_rate: ml?.fee_rate ?? 0,
       available: ml?.available !== false && amountFitsMethod(subscriptionTotalAmountForCurrency(price, currency), type),
     }
@@ -775,8 +825,14 @@ const paymentButtonClass = computed(() => {
   if (!m) return 'btn-primary'
   if (isBuiltInAlipayMethod(m)) return 'btn-alipay'
   if (isBuiltInWxpayMethod(m)) return 'btn-wxpay'
-  if (m === 'stripe') return 'btn-stripe'
+  if (m === 'stripe') {
+    if (selectedStripeMethod.value === 'alipay') return 'btn-alipay'
+    if (selectedStripeMethod.value === 'wechat_pay') return 'btn-wxpay'
+    return 'btn-stripe'
+  }
   if (m === 'airwallex') return 'btn-airwallex'
+  if (isBinancePayMethod(m)) return 'btn-binancepay'
+  if (isUsdtMethod(m)) return 'btn-usdt'
   return 'btn-primary'
 })
 
@@ -857,17 +913,11 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
 
     const result = await paymentStore.createOrder(payload) as CreateOrderResult & { resume_token?: string }
-    const openWindow = (url: string) => {
-      const win = window.open(url, 'paymentPopup', getPaymentPopupFeatures())
-      if (!win || win.closed) {
-        window.location.href = url
-      }
-    }
     const visibleMethod = normalizeVisibleMethod(requestType) || requestType
     // When user clicks the dedicated Stripe button, leave method blank so the
     // landing page renders Stripe's full Payment Element (card/link/alipay/wxpay).
     const stripeMethod = visibleMethod === 'stripe'
-      ? ''
+      ? selectedStripeMethod.value
       : visibleMethod === 'wxpay' ? 'wechat_pay' : 'alipay'
     const stripeRouteUrl = result.client_secret && visibleMethod !== 'airwallex'
       ? router.resolve({
@@ -896,6 +946,8 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       isWechatBrowser: typeof window !== 'undefined' && /MicroMessenger/i.test(window.navigator.userAgent),
       forceQRCode: !!(checkout.value.alipay_force_qrcode && visibleMethod === 'alipay'),
       mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
+      preferInlineStripe: !!checkout.value.stripe_publishable_key,
+      preferredStripeMethod: visibleMethod === 'stripe' ? selectedStripeMethod.value : '',
       stripePopupUrl: stripeRouteUrl,
       stripeRouteUrl,
       airwallexRouteUrl,
@@ -920,8 +972,11 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     paymentPhase.value = 'paying'
     persistRecoverySnapshot(decision.recovery)
 
+    if (decision.kind === 'stripe_inline') {
+      return
+    }
     if (decision.kind === 'stripe_popup') {
-      openWindow(decision.paymentState.payUrl)
+      window.location.href = decision.paymentState.payUrl
       return
     }
     if (decision.kind === 'stripe_route') {
@@ -975,11 +1030,7 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       return
     }
     if (decision.kind === 'redirect_waiting' && decision.paymentState.payUrl) {
-      if (isMobileDevice()) {
-        window.location.href = decision.paymentState.payUrl
-        return
-      }
-      openWindow(decision.paymentState.payUrl)
+      window.location.href = decision.paymentState.payUrl
     }
   } catch (err: unknown) {
     const apiErr = err as Record<string, unknown>
@@ -1189,12 +1240,30 @@ onMounted(async () => {
         { resumeToken: routeResumeToken },
       )
       if (restored) {
-        paymentState.value = restored
-        paymentPhase.value = 'paying'
-        const restoredMethod = normalizeVisibleMethod(restored.paymentType)
-          || (visibleMethods.value[restored.paymentType] ? restored.paymentType : '')
-        if (restoredMethod) {
-          selectedMethod.value = restoredMethod
+        let stale = false
+        if (restored.orderId > 0 && typeof paymentStore.pollOrderStatus === 'function') {
+          try {
+            const latest = await paymentStore.pollOrderStatus(restored.orderId)
+            if (latest && latest.status && latest.status !== 'PENDING') {
+              stale = true
+            }
+          } catch {
+            // Keep snapshot on transient lookup failures; panel polling will reconcile.
+          }
+        }
+        if (stale) {
+          removeRecoverySnapshot()
+        } else {
+          paymentState.value = restored
+          paymentPhase.value = 'paying'
+          const restoredMethod = normalizeVisibleMethod(restored.paymentType)
+            || (visibleMethods.value[restored.paymentType] ? restored.paymentType : '')
+          if (restoredMethod) {
+            selectedMethod.value = restoredMethod
+          }
+          if (restored.stripeMethod) {
+            selectedStripeMethod.value = restored.stripeMethod
+          }
         }
       } else {
         removeRecoverySnapshot()

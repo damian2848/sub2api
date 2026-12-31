@@ -67,6 +67,18 @@ func (h *PaymentWebhookHandler) AirwallexWebhook(c *gin.Context) {
 	h.handleNotify(c, payment.TypeAirwallex)
 }
 
+// BEpusdtNotify handles BEpusdt cryptocurrency payment notifications.
+// POST /api/v1/payment/webhook/bepusdt
+func (h *PaymentWebhookHandler) BEpusdtNotify(c *gin.Context) {
+	h.handleNotify(c, payment.TypeBEpusdt)
+}
+
+// BinancePayWebhook handles Binance Pay webhook notifications.
+// POST /api/v1/payment/webhook/binancepay
+func (h *PaymentWebhookHandler) BinancePayWebhook(c *gin.Context) {
+	h.handleNotify(c, payment.TypeBinancePay)
+}
+
 // handleNotify is the shared logic for all provider webhook handlers.
 func (h *PaymentWebhookHandler) handleNotify(c *gin.Context, providerKey string) {
 	var rawBody string
@@ -172,6 +184,29 @@ func extractOutTradeNo(rawBody, providerKey string) string {
 		if err := json.Unmarshal([]byte(rawBody), &payload); err == nil {
 			return strings.TrimSpace(payload.Data.Object.MerchantOrderID)
 		}
+	case payment.TypeBEpusdt:
+		var payload struct {
+			OrderID string `json:"order_id"`
+		}
+		if err := json.Unmarshal([]byte(rawBody), &payload); err == nil {
+			return strings.TrimSpace(payload.OrderID)
+		}
+	case payment.TypeBinancePay:
+		var envelope struct {
+			Data string `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(rawBody), &envelope); err == nil && strings.TrimSpace(envelope.Data) != "" {
+			var data struct {
+				PassThroughInfo string `json:"passThroughInfo"`
+				MerchantTradeNo string `json:"merchantTradeNo"`
+			}
+			if err := json.Unmarshal([]byte(envelope.Data), &data); err == nil {
+				if id := strings.TrimSpace(data.PassThroughInfo); id != "" {
+					return id
+				}
+				return strings.TrimSpace(data.MerchantTradeNo)
+			}
+		}
 	}
 	// For other providers (Stripe, Alipay direct, WxPay direct), the registry
 	// typically has only one instance, so no instance lookup is needed.
@@ -214,11 +249,17 @@ const (
 
 // writeSuccessResponse 返回各支付服务商要求的成功响应。
 // 微信支付需要 JSON {"code":"SUCCESS","message":"成功"}；
+// BEpusdt 需要纯文本 "ok"；
+// Binance Pay 需要 JSON {"returnCode":"SUCCESS","returnMessage":null}；
 // Stripe 和空中云汇接受空 200，其它服务商接受纯文本 "success"。
 func writeSuccessResponse(c *gin.Context, providerKey string) {
 	switch providerKey {
 	case payment.TypeWxpay:
 		c.JSON(http.StatusOK, wxpaySuccessResponse{Code: wxpaySuccessCode, Message: wxpaySuccessMessage})
+	case payment.TypeBEpusdt:
+		c.String(http.StatusOK, "ok")
+	case payment.TypeBinancePay:
+		c.JSON(http.StatusOK, gin.H{"returnCode": "SUCCESS", "returnMessage": nil})
 	case payment.TypeStripe, payment.TypeAirwallex:
 		c.String(http.StatusOK, "")
 	default:

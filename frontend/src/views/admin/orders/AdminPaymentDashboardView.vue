@@ -82,6 +82,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OrderStatsCards from '@/components/admin/payment/OrderStatsCards.vue'
 import DailyRevenueChart from '@/components/admin/payment/DailyRevenueChart.vue'
+import { formatPaymentAmount } from '@/components/payment/currency'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -96,6 +97,11 @@ function methodColor(type: string): string {
     alipay: 'bg-blue-500', wxpay: 'bg-green-500',
     alipay_direct: 'bg-blue-400', wxpay_direct: 'bg-green-400',
     stripe: 'bg-purple-500',
+    airwallex: 'bg-orange-500',
+    binancepay: 'bg-amber-500',
+    usdt_trc20: 'bg-emerald-500',
+    usdt_bep20: 'bg-teal-500',
+    usdt_polygon: 'bg-cyan-500',
   }
   return c[type] || 'bg-gray-400'
 }
@@ -120,7 +126,7 @@ function hasTopUsers(usersByCurrency: Record<string, TopUserPaymentStats[]>): bo
 }
 
 function formatMoney(currency: string, amount: number): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  return formatPaymentAmount(amount, currency)
 }
 
 async function loadDashboard() {

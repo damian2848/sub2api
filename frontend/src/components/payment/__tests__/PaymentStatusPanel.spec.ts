@@ -340,4 +340,31 @@ describe('PaymentStatusPanel', () => {
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
     if (originalHidden) Object.defineProperty(document, 'hidden', originalHidden)
   })
+
+  it('renders inline USDT deposit address, exact amount, and QR code', async () => {
+    const wrapper = mount(PaymentStatusPanel, {
+      props: {
+        orderId: 88,
+        amount: 20,
+        payAmount: 20,
+        qrCode: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+        payAddress: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+        cryptoAmount: '20.01',
+        payUrl: 'https://pay.example.com/pay/checkout-counter/88',
+        expiresAt: '2099-01-01T12:30:00Z',
+        paymentType: 'usdt_trc20',
+        orderType: 'balance',
+        currency: 'USD',
+      },
+      global: { stubs: { Icon: true } },
+    })
+
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="crypto-payment-details"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="crypto-exact-amount"]').text()).toContain('20.01 USDT')
+    expect(wrapper.get('[data-testid="crypto-pay-address"]').text()).toBe('TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE')
+    expect(toCanvas).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE', expect.any(Object))
+    wrapper.unmount()
+  })
 })

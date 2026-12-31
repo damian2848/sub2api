@@ -60,4 +60,44 @@ describe('PaymentMethodSelector', () => {
     expect(button.classes()).toContain('border-primary-500')
     expect(button.classes()).not.toContain('border-[#02A9F1]')
   })
+
+  it('groups payment methods first and reveals channels in the second step', async () => {
+    const wrapper = mount(PaymentMethodSelector, {
+      props: {
+        selected: 'alipay',
+        selectedStripeMethod: '',
+        methods: [
+          { type: 'alipay', fee_rate: 0, available: true },
+          { type: 'wxpay', fee_rate: 0, available: true },
+          { type: 'stripe', sub_methods: ['card', 'alipay', 'wxpay'], fee_rate: 0, available: true },
+          { type: 'usdt_trc20', fee_rate: 0, available: true },
+          { type: 'usdt_bep20', fee_rate: 0, available: true },
+          { type: 'usdt_polygon', fee_rate: 0, available: true },
+          { type: 'binancepay', fee_rate: 0, available: true },
+        ],
+      },
+    })
+
+    // Step 1 shows Alipay, WeChat Pay, Crypto, Bank Card
+    expect(wrapper.find('[data-testid="payment-method-group-alipay"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-method-group-wxpay"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-method-group-crypto"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-method-group-card"]').exists()).toBe(true)
+
+    // Alipay group has direct Alipay + Stripe channels
+    expect(wrapper.find('[data-testid="payment-channel-alipay"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-channel-stripe:alipay"]').exists()).toBe(true)
+
+    // Clicking Stripe channel under Alipay emits stripe + alipay sub-method
+    await wrapper.get('[data-testid="payment-channel-stripe:alipay"]').trigger('click')
+    expect(wrapper.emitted('select')?.[0]).toEqual(['stripe'])
+    expect(wrapper.emitted('selectChannel')?.[0]).toEqual([{ type: 'stripe', stripeMethod: 'alipay' }])
+
+    // Clicking Crypto group reveals Binance Pay + USDT TRC20/BEP20/Polygon channels
+    await wrapper.get('[data-testid="payment-method-group-crypto"]').trigger('click')
+    expect(wrapper.find('[data-testid="payment-channel-binancepay"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-channel-usdt_trc20"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-channel-usdt_bep20"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="payment-channel-usdt_polygon"]').exists()).toBe(true)
+  })
 })

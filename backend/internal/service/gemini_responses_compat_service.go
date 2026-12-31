@@ -665,6 +665,15 @@ func (s *GeminiMessagesCompatService) handlePoolModeResponsesStreaming(
 	}, streamErr
 }
 
+// geminiThinkingTokensDetails carries thoughtsTokenCount into the OpenAI usage
+// details. The count is already part of OutputTokens.
+func geminiThinkingTokensDetails(usage *ClaudeUsage) *apicompat.AnthropicOutputTokensDetails {
+	if usage == nil || !usage.thinkingTokensPresent {
+		return nil
+	}
+	return &apicompat.AnthropicOutputTokensDetails{ThinkingTokens: usage.thinkingTokens}
+}
+
 func geminiResponseToResponses(
 	geminiResp map[string]any,
 	originalModel string,
@@ -691,6 +700,7 @@ func geminiResponseToResponses(
 	if err := json.Unmarshal(claudeBytes, &anthropicResp); err != nil {
 		return nil, nil, err
 	}
+	anthropicResp.Usage.OutputTokensDetails = geminiThinkingTokensDetails(usage)
 	responsesResp := apicompat.AnthropicToResponsesResponse(&anthropicResp)
 
 	if groundingInfo := extractGeminiGroundingMetadata(geminiResp); groundingInfo != nil {

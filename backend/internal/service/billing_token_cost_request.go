@@ -9,6 +9,7 @@ import (
 type TokenCostRequest struct {
 	Ctx             context.Context
 	Model           string
+	UserID          *int64
 	Group           *Group
 	Tokens          UsageTokens
 	RateMultiplier  float64
@@ -21,14 +22,14 @@ type TokenCostRequest struct {
 }
 
 // CalculateTokenCostForRequest 按通用网关的路径选择计算 token 费用：
-//  1. 分组/渠道显式定价，或有解析器与分组 → 统一计费
+//  1. 用户×分组/分组/渠道显式定价，或有解析器与分组 → 统一计费
 //     （区间、分组卡、目录长上下文阶梯均在其中，阶梯由目录数据驱动）；
 //  2. 否则按模型目录直接计费。
 //
 // 模型广场的阶梯表查询与网关使用同一入口，保证展示与扣费同源。
 func (s *BillingService) CalculateTokenCostForRequest(req TokenCostRequest) (*CostBreakdown, error) {
 	resolved := req.Resolved
-	if resolved != nil && (resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel) {
+	if resolved != nil && (resolved.Source == PricingSourceUserGroup || resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel) {
 		return s.CalculateCostUnified(s.tokenCostInput(req, resolved))
 	}
 	if req.Resolver != nil && req.Group != nil {
@@ -44,6 +45,7 @@ func (s *BillingService) tokenCostInput(req TokenCostRequest, resolved *Resolved
 	input := CostInput{
 		Ctx:             req.Ctx,
 		Model:           req.Model,
+		UserID:          req.UserID,
 		Group:           req.Group,
 		Tokens:          req.Tokens,
 		RequestCount:    1,

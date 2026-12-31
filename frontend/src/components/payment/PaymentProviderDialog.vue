@@ -418,6 +418,7 @@ const defaultBaseUrl = typeof window !== 'undefined' ? window.location.origin : 
 const providerWebhookHintMap: Record<string, string> = {
   stripe: 'admin.settings.payment.stripeWebhookHint',
   airwallex: 'admin.settings.payment.airwallexWebhookHint',
+  binancepay: 'admin.settings.payment.binancePayWebhookHint',
 }
 
 const providerWebhookUrl = computed(() => {
@@ -534,6 +535,22 @@ const paymentGuide = computed<PaymentGuide | null>(() => {
     return {
       summary: t('admin.settings.payment.airwallexGuideSummary'),
       note: t('admin.settings.payment.airwallexGuideNote'),
+      items: [],
+    }
+  }
+
+  if (form.provider_key === 'bepusdt') {
+    return {
+      summary: t('admin.settings.payment.bepusdtGuideSummary'),
+      note: t('admin.settings.payment.bepusdtGuideNote'),
+      items: [],
+    }
+  }
+
+  if (form.provider_key === 'binancepay') {
+    return {
+      summary: t('admin.settings.payment.binancePayGuideSummary'),
+      note: t('admin.settings.payment.binancePayGuideNote'),
       items: [],
     }
   }

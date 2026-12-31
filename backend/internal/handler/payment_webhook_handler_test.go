@@ -55,6 +55,13 @@ func TestWriteSuccessResponse(t *testing.T) {
 			wantBody:        "",
 		},
 		{
+			name:            "bepusdt returns plain text ok",
+			providerKey:     payment.TypeBEpusdt,
+			wantCode:        http.StatusOK,
+			wantContentType: "text/plain",
+			wantBody:        "ok",
+		},
+		{
 			name:            "easypay returns plain text success",
 			providerKey:     "easypay",
 			wantCode:        http.StatusOK,
@@ -98,6 +105,20 @@ func TestWriteSuccessResponse(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("binancepay returns JSON with returnCode SUCCESS", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+
+		writeSuccessResponse(c, payment.TypeBinancePay)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Header().Get("Content-Type"), "application/json")
+		var resp map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, "SUCCESS", resp["returnCode"])
+		assert.Nil(t, resp["returnMessage"])
+	})
 }
 
 // TestUnknownOrderWebhookAcksWithSuccess exercises the response contract that

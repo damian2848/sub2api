@@ -709,24 +709,39 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 		return false
 	}
 
-	emitAnthropicEvent := func(evt *apicompat.AnthropicStreamEvent) bool {
-		return emitResponsesEvents(apicompat.AnthropicEventToResponsesEvents(evt, anthState))
-	}
-
 	messageID := generateAnthropicMsgID()
-	if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
-		Type: "message_start",
-		Message: &apicompat.AnthropicResponse{
-			ID:         messageID,
-			Type:       "message",
-			Role:       "assistant",
-			Model:      originalModel,
-			Content:    []apicompat.AnthropicContentBlock{},
-			StopReason: nil, // JSON null
-			Usage:      apicompat.AnthropicUsage{},
-		},
-	}) {
-		return streamResult(), nil
+	messageStartSent := false
+	buildMessageStartEvent := func() *apicompat.AnthropicStreamEvent {
+		return &apicompat.AnthropicStreamEvent{
+			Type: "message_start",
+			Message: &apicompat.AnthropicResponse{
+				ID:         messageID,
+				Type:       "message",
+				Role:       "assistant",
+				Model:      originalModel,
+				Content:    []apicompat.AnthropicContentBlock{},
+				StopReason: nil, // JSON null
+				Usage:      apicompat.AnthropicUsage{},
+			},
+		}
+	}
+	ensureMessageStart := func() bool {
+		if messageStartSent {
+			return false
+		}
+		messageStartSent = true
+		return emitResponsesEvents(apicompat.AnthropicEventToResponsesEvents(buildMessageStartEvent(), anthState))
+	}
+	emitAnthropicEvent := func(evt *apicompat.AnthropicStreamEvent) bool {
+		var batch []apicompat.ResponsesStreamEvent
+		if !messageStartSent && evt.Type != "message_start" {
+			messageStartSent = true
+			batch = append(batch, apicompat.AnthropicEventToResponsesEvents(buildMessageStartEvent(), anthState)...)
+		} else if evt.Type == "message_start" {
+			messageStartSent = true
+		}
+		batch = append(batch, apicompat.AnthropicEventToResponsesEvents(evt, anthState)...)
+		return emitResponsesEvents(batch)
 	}
 
 	nextBlockIndex := 0
@@ -1003,6 +1018,9 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 	groundingInfo := grounding.Build()
 	if groundingInfo != nil {
 		if annotations := geminiGroundingToResponsesAnnotations(groundingInfo, seenText.seen.String()); len(annotations) > 0 {
+			if ensureMessageStart() {
+				return streamResult(), nil
+			}
 			if emitResponsesEvents(anthState.AppendTextAnnotations(annotations)) {
 				return streamResult(), nil
 			}
@@ -1018,6 +1036,9 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 
 	if groundingInfo != nil {
 		for _, wsItem := range geminiGroundingToResponsesWebSearchItems(groundingInfo) {
+			if ensureMessageStart() {
+				return streamResult(), nil
+			}
 			if emitResponsesEvents(anthState.EmitWebSearchCall(wsItem)) {
 				return streamResult(), nil
 			}
@@ -1037,6 +1058,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 			InputTokens:          usage.InputTokens,
 			OutputTokens:         usage.OutputTokens,
 			CacheReadInputTokens: usage.CacheReadInputTokens,
+			OutputTokensDetails:  geminiThinkingTokensDetails(&usage),
 		},
 	}) {
 		return streamResult(), nil

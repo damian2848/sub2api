@@ -277,6 +277,28 @@ func TestGetAvailableMethodLimitsIncludesEasyPayCustomMethodDisplayName(t *testi
 	require.Equal(t, "LDC Pay", limits.DisplayName)
 }
 
+func TestGetAvailableMethodLimitsIncludesStripeSubMethods(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+
+	_, err := client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeStripe).
+		SetName("Stripe Main").
+		SetConfig(`{"currency":"USD"}`).
+		SetSupportedTypes("card,alipay,wxpay").
+		SetEnabled(true).
+		Save(ctx)
+	require.NoError(t, err)
+
+	svc := &PaymentConfigService{entClient: client}
+	resp, err := svc.GetAvailableMethodLimits(ctx)
+	require.NoError(t, err)
+
+	limits, ok := resp.Methods[payment.TypeStripe]
+	require.True(t, ok, "expected stripe method limits to be visible")
+	require.Equal(t, []string{"card", "alipay", "wxpay"}, limits.SubMethods)
+}
+
 func TestPcComputeGlobalRange(t *testing.T) {
 	t.Parallel()
 

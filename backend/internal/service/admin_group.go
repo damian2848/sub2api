@@ -1318,7 +1318,7 @@ func (s *adminServiceImpl) ClearGroupRateMultipliers(ctx context.Context, groupI
 	if s.userGroupRateRepo == nil {
 		return nil
 	}
-	return s.userGroupRateRepo.DeleteByGroupID(ctx, groupID)
+	return s.userGroupRateRepo.SyncGroupRateMultipliers(ctx, groupID, nil)
 }
 
 func (s *adminServiceImpl) BatchSetGroupRateMultipliers(ctx context.Context, groupID int64, entries []GroupRateMultiplierInput) error {
@@ -1372,6 +1372,58 @@ func (s *adminServiceImpl) BatchSetGroupRPMOverrides(ctx context.Context, groupI
 	if s.authCacheInvalidator != nil {
 		s.authCacheInvalidator.InvalidateAuthCacheByGroupID(ctx, groupID)
 	}
+	return nil
+}
+
+func (s *adminServiceImpl) ClearGroupPricingOverrides(ctx context.Context, groupID int64) error {
+	if err := s.ValidateSimpleModeGroupOperation(AdminGroupOperationPricingOverride); err != nil {
+		return err
+	}
+	if s.userGroupRateRepo == nil {
+		return nil
+	}
+	if err := s.userGroupRateRepo.ClearGroupPricingOverrides(ctx, groupID); err != nil {
+		return err
+	}
+	InvalidateAllUserGroupPricingCaches(groupID)
+	return nil
+}
+
+func (s *adminServiceImpl) BatchSetGroupPricingOverrides(ctx context.Context, groupID int64, entries []GroupPricingOverrideInput) error {
+	if err := s.ValidateSimpleModeGroupOperation(AdminGroupOperationPricingOverride); err != nil {
+		return err
+	}
+	if s.userGroupRateRepo == nil {
+		return nil
+	}
+	var platform string
+	if s.groupRepo != nil {
+		if group, err := s.groupRepo.GetByIDLite(ctx, groupID); err == nil && group != nil {
+			platform = group.Platform
+		}
+	}
+	normalized := make([]GroupPricingOverrideInput, len(entries))
+	for i, e := range entries {
+		if e.UserID <= 0 {
+			return infraerrors.BadRequest("INVALID_USER_ID", "user_id must be > 0")
+		}
+		if len(e.ModelPricing) == 0 {
+			normalized[i] = GroupPricingOverrideInput{UserID: e.UserID}
+			continue
+		}
+		normPricing, err := normalizeGroupModelPricing(platform, e.ModelPricing)
+		if err != nil {
+			return err
+		}
+		normalized[i] = GroupPricingOverrideInput{
+			UserID:       e.UserID,
+			ModelPricing: normPricing,
+		}
+	}
+	if err := s.userGroupRateRepo.SyncGroupPricingOverrides(ctx, groupID, normalized); err != nil {
+		return err
+	}
+	InvalidateAllUserGroupPricingCaches(groupID)
 	return nil
 }
 

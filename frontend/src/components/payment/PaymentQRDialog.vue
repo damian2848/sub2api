@@ -79,12 +79,20 @@ import { usePaymentStore } from '@/stores/payment'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
 import { extractI18nErrorMessage } from '@/utils/apiError'
-import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import {
+  getPaymentPopupFeatures,
+  isBuiltInAlipayMethod,
+  isBuiltInWxpayMethod,
+  isBinancePayMethod,
+  isUsdtMethod,
+} from '@/components/payment/providerConfig'
 import type { PaymentOrder } from '@/types/payment'
 import { currencySymbol } from '@/components/payment/currency'
 import QRCode from 'qrcode'
 import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
+import binancePayIcon from '@/assets/icons/binancepay.svg'
+import usdtIcon from '@/assets/icons/usdt.svg'
 
 const props = defineProps<{
   show: boolean
@@ -124,18 +132,22 @@ const VERIFY_RETRY_MAX_ATTEMPTS = 6
 
 const isAlipay = computed(() => isBuiltInAlipayMethod(props.paymentType))
 const isWxpay = computed(() => isBuiltInWxpayMethod(props.paymentType))
+const isBinancePay = computed(() => isBinancePayMethod(props.paymentType))
+const isUsdt = computed(() => isUsdtMethod(props.paymentType))
 
 const dialogTitle = computed(() => {
   if (success.value) return t('payment.result.success')
   if (!qrUrl.value) return t('payment.qr.payInNewWindow')
   if (isAlipay.value) return t('payment.qr.scanAlipay')
   if (isWxpay.value) return t('payment.qr.scanWxpay')
+  if (isBinancePay.value) return t('payment.qr.scanBinancePay')
   return t('payment.qr.scanToPay')
 })
 
 const scanHint = computed(() => {
   if (isAlipay.value) return t('payment.qr.scanAlipayHint')
   if (isWxpay.value) return t('payment.qr.scanWxpayHint')
+  if (isBinancePay.value) return t('payment.qr.scanBinancePayHint')
   return ''
 })
 
@@ -152,6 +164,8 @@ const countdownDisplay = computed(() => {
 function getLogoForType(): string | null {
   if (isAlipay.value) return alipayIcon
   if (isWxpay.value) return wxpayIcon
+  if (isBinancePay.value) return binancePayIcon
+  if (isUsdt.value) return usdtIcon
   return null
 }
 

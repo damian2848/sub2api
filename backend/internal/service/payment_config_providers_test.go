@@ -261,6 +261,17 @@ func TestIsSensitiveProviderConfigField(t *testing.T) {
 		{payment.TypeAirwallex, "accountId", false},
 		{payment.TypeAirwallex, "currency", false},
 
+		// BEpusdt
+		{payment.TypeBEpusdt, "apiToken", true},
+		{payment.TypeBEpusdt, "apiBase", false},
+		{payment.TypeBEpusdt, "currency", false},
+
+		// Binance Pay
+		{payment.TypeBinancePay, "secretKey", true},
+		{payment.TypeBinancePay, "apiKey", false},
+		{payment.TypeBinancePay, "apiBase", false},
+		{payment.TypeBinancePay, "currency", false},
+
 		// Unknown provider: never sensitive
 		{"unknown", "secretKey", false},
 	}

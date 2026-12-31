@@ -77,6 +77,8 @@ const PROVIDER_KEY_LABELS: Record<string, string> = {
   wxpay: 'admin.settings.payment.providerWxpay',
   stripe: 'admin.settings.payment.providerStripe',
   airwallex: 'admin.settings.payment.providerAirwallex',
+  bepusdt: 'admin.settings.payment.providerBepusdt',
+  binancepay: 'admin.settings.payment.providerBinancePay',
 }
 
 const props = defineProps<{

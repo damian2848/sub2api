@@ -316,6 +316,9 @@ func buildPaymentOrderProviderSnapshot(sel *payment.InstanceSelection, req Creat
 		}
 		snapshot["currency"] = paymentProviderConfigCurrency(providerKey, sel.Config)
 	}
+	if providerKey == payment.TypeBEpusdt || providerKey == payment.TypeBinancePay {
+		snapshot["currency"] = paymentProviderConfigCurrency(providerKey, sel.Config)
+	}
 
 	if len(snapshot) == 1 {
 		return nil
@@ -513,6 +516,8 @@ func sanitizeCreatePaymentResponseDetails(pr *payment.CreatePaymentResponse) {
 	pr.TradeNo = removePostgresTextNUL(pr.TradeNo)
 	pr.PayURL = removePostgresTextNUL(pr.PayURL)
 	pr.QRCode = removePostgresTextNUL(pr.QRCode)
+	pr.PayAddress = removePostgresTextNUL(pr.PayAddress)
+	pr.CryptoAmount = removePostgresTextNUL(pr.CryptoAmount)
 }
 
 func removePostgresTextNUL(value string) string {
@@ -759,6 +764,8 @@ func buildCreateOrderResponse(order *dbent.PaymentOrder, req CreateOrderRequest,
 		Currency:     pr.Currency,
 		CountryCode:  pr.CountryCode,
 		PaymentEnv:   pr.PaymentEnv,
+		PayAddress:   pr.PayAddress,
+		CryptoAmount: pr.CryptoAmount,
 		OAuth:        pr.OAuth,
 		JSAPI:        pr.JSAPI,
 		JSAPIPayload: pr.JSAPI,

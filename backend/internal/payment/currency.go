@@ -48,10 +48,21 @@ var paymentCurrencyAmountUnits = map[string]paymentCurrencyAmountUnit{
 	"TND": threeDecimalAmountUnit,
 }
 
+// supportedCryptoCurrencies lists non-3-letter crypto asset codes supported by
+// crypto payment providers (e.g. Binance Pay).
+var supportedCryptoCurrencies = map[string]struct{}{
+	"USDT":  {},
+	"USDC":  {},
+	"FDUSD": {},
+}
+
 func NormalizePaymentCurrency(raw string) (string, error) {
 	currency := strings.ToUpper(strings.TrimSpace(raw))
 	if currency == "" {
 		return DefaultPaymentCurrency, nil
+	}
+	if _, ok := supportedCryptoCurrencies[currency]; ok {
+		return currency, nil
 	}
 	if len(currency) != 3 {
 		return "", fmt.Errorf("payment currency must be a 3-letter ISO currency code")
