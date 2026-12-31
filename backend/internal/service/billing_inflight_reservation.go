@@ -699,7 +699,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		if perRequestMode {
 			cost = maxPerRequestPrice(resolved) * float64(units) * effectiveImageRate
 		}
-		if !(isUserGroupPricing && perRequestMode) && d.billing != nil {
+		if (!isUserGroupPricing || !perRequestMode) && d.billing != nil {
 			cfgImg := imagePriceConfigFromAPIKey(apiKey)
 			tiers := []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
 			if (cfgImg != nil && cfgImg.Price8K != nil) || isGeminiNanoBanana3Model(model) {
@@ -718,7 +718,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		if perRequestMode {
 			cost = maxPerRequestPrice(resolved) * float64(units) * math.Max(effectiveTextRate, effectiveImageRate)
 		}
-		if !(isUserGroupPricing && perRequestMode) && d.billing != nil {
+		if (!isUserGroupPricing || !perRequestMode) && d.billing != nil {
 			if b := d.billing.CalculateVideoCost(model, req.VideoResolution, units, req.VideoDurationSeconds, videoPriceConfigFromAPIKey(apiKey), math.Max(textRate, imageRate)); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}
@@ -731,7 +731,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			}
 			cost = maxPerRequestPrice(resolved) * u * effectiveTextRate
 		}
-		if !(isUserGroupPricing && perRequestMode && resolved.Mode == BillingModePerRequest) && d.billing != nil && req.AudioUnits > 0 {
+		if (!isUserGroupPricing || !perRequestMode || resolved.Mode != BillingModePerRequest) && d.billing != nil && req.AudioUnits > 0 {
 			if b := d.billing.CalculateAudioCost(req.AudioMode, req.AudioUnits, groupAudioPriceConfigFromAPIKey(apiKey), textRate); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}

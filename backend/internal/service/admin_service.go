@@ -149,9 +149,9 @@ type AdminService interface {
 type AdminGroupOperation string
 
 const (
-	AdminGroupOperationBasic          AdminGroupOperation = "basic"
-	AdminGroupOperationDuplicate      AdminGroupOperation = "duplicate"
-	AdminGroupOperationCompositeRoute AdminGroupOperation = "composite_route"
+	AdminGroupOperationBasic           AdminGroupOperation = "basic"
+	AdminGroupOperationDuplicate       AdminGroupOperation = "duplicate"
+	AdminGroupOperationCompositeRoute  AdminGroupOperation = "composite_route"
 	AdminGroupOperationMultiplier      AdminGroupOperation = "multiplier"
 	AdminGroupOperationRPMOverride     AdminGroupOperation = "rpm_override"
 	AdminGroupOperationPricingOverride AdminGroupOperation = "pricing_override"

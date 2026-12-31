@@ -935,9 +935,11 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCostForResult(
 ) (*CostBreakdown, error) {
 	imageCount := 0
 	imageCountUnmeasured := false
+	searchCount := 0
 	if result != nil {
 		imageCount = result.ImageCount
 		imageCountUnmeasured = result.ImageCountUnmeasured
+		searchCount = result.SearchCount
 	}
 	if result == nil || len(result.TurnUsages) == 0 {
 		return s.calculateOpenAIRecordUsageTokenCost(
@@ -949,6 +951,7 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCostForResult(
 			tokens,
 			imageCount,
 			imageCountUnmeasured,
+			searchCount,
 			serviceTier,
 			reasoningEffort,
 			longContextBillingGate,
@@ -969,6 +972,7 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCostForResult(
 			turnTokens,
 			imageCount,
 			imageCountUnmeasured,
+			searchCount,
 			turnTier,
 			reasoningEffort,
 			longContextBillingGate,
@@ -991,6 +995,7 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCostForResult(
 				bestTokens,
 				imageCount,
 				imageCountUnmeasured,
+				searchCount,
 				bestTier,
 				reasoningEffort,
 				longContextBillingGate,
@@ -1123,6 +1128,7 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 	tokens UsageTokens,
 	imageCount int,
 	imageCountUnmeasured bool,
+	searchCount int,
 	serviceTier string,
 	reasoningEffort string,
 	longContextBillingGate *bool,
@@ -1137,8 +1143,8 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 		gid := apiKey.Group.ID
 		userID := apiKeyUserIDPtr(apiKey)
 		resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, UserID: userID, GroupID: &gid, Group: apiKey.Group})
-		// 按次文本请求未观测到任何 token 用量时不得按次扣费；图/视频/音频/网页搜索走独立分支。
-		if resolved != nil && resolved.Mode == BillingModePerRequest && !tokens.hasObservedTokens() {
+		// 按次文本请求未观测到任何 token 用量（且无网页搜索）时不得按次扣费；图/视频/音频走独立分支。
+		if resolved != nil && resolved.Mode == BillingModePerRequest && !tokens.hasObservedTokens() && searchCount <= 0 {
 			return &CostBreakdown{BillingMode: string(BillingModePerRequest)}, nil
 		}
 		input.UserID = userID

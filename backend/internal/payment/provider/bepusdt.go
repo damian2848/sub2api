@@ -619,13 +619,13 @@ func bepusdtSignWithMode(params map[string]any, token string, normalizeNumbers b
 			continue
 		}
 		if sb.Len() > 0 {
-			sb.WriteByte('&')
+			_ = sb.WriteByte('&')
 		}
-		sb.WriteString(k)
-		sb.WriteByte('=')
-		sb.WriteString(val)
+		_, _ = sb.WriteString(k)
+		_ = sb.WriteByte('=')
+		_, _ = sb.WriteString(val)
 	}
-	sb.WriteString(token)
+	_, _ = sb.WriteString(token)
 	sum := md5.Sum([]byte(sb.String()))
 	return hex.EncodeToString(sum[:])
 }

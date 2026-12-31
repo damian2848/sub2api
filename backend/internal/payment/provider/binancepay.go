@@ -173,7 +173,7 @@ func sanitizeBinanceMerchantTradeNo(orderID string) string {
 	sb.Grow(len(orderID))
 	for _, ch := range orderID {
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
-			sb.WriteRune(ch)
+			_, _ = sb.WriteRune(ch)
 			if sb.Len() == 32 {
 				break
 			}
@@ -592,7 +592,10 @@ func (b *BinancePay) VerifyNotification(ctx context.Context, rawBody string, hea
 func (b *BinancePay) getWebhookPublicKey(ctx context.Context, certSN string, useNewCert bool) (*rsa.PublicKey, error) {
 	cacheKey := b.config["apiBase"] + "|" + b.config["apiKey"] + "|" + strconv.FormatBool(useNewCert)
 	entryAny, _ := binancePayCertCaches.LoadOrStore(cacheKey, &binancePayCertCacheEntry{})
-	entry := entryAny.(*binancePayCertCacheEntry)
+	entry, ok := entryAny.(*binancePayCertCacheEntry)
+	if !ok {
+		return nil, fmt.Errorf("unexpected binancepay cert cache entry type")
+	}
 
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
@@ -722,12 +725,7 @@ func (b *BinancePay) doSignedPOST(ctx context.Context, path string, payload any,
 // binancePaySign computes uppercase hex HMAC-SHA512(secretKey, timestamp+"\n"+nonce+"\n"+body+"\n").
 func binancePaySign(timestamp, nonce, body, secretKey string) string {
 	mac := hmac.New(sha512.New, []byte(secretKey))
-	mac.Write([]byte(timestamp))
-	mac.Write([]byte("\n"))
-	mac.Write([]byte(nonce))
-	mac.Write([]byte("\n"))
-	mac.Write([]byte(body))
-	mac.Write([]byte("\n"))
+	_, _ = mac.Write([]byte(timestamp + "\n" + nonce + "\n" + body + "\n"))
 	return strings.ToUpper(hex.EncodeToString(mac.Sum(nil)))
 }
 

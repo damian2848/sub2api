@@ -668,7 +668,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			)
 			sessionRequiresCleanForGemini = true
 			sessionBoundAccountID = account.ID
-		} else if sessionKey != "" && sessionBoundAccountID == 0 && !cleanedForUnknownBinding && !(account.Type == service.AccountTypeAPIKey && account.IsPoolMode()) && bytes.Contains(body, []byte(`"thoughtSignature"`)) {
+		} else if sessionKey != "" && sessionBoundAccountID == 0 && !cleanedForUnknownBinding && (account.Type != service.AccountTypeAPIKey || !account.IsPoolMode()) && bytes.Contains(body, []byte(`"thoughtSignature"`)) {
 			// 无缓存绑定但请求里已有 thoughtSignature：常见于缓存丢失/TTL 过期后，客户端继续携带旧签名。
 			// 为避免第一次转发就 400，这里做一次确定性清理，让新账号重新生成签名链路。
 			// 注：池模式 API Key 网关（如 geminiweb2api）不校验跨 OAuth 账号 thoughtSignature，跳过无意义的请求体重写。

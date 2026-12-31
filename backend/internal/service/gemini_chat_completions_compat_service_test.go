@@ -286,7 +286,7 @@ func (r *firstDataTimestampRecorder) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n, err := r.ResponseRecorder.Write(p)
-	if !r.sawFirstData && strings.Contains(r.ResponseRecorder.Body.String(), "data:") {
+	if !r.sawFirstData && strings.Contains(r.Body.String(), "data:") {
 		r.sawFirstData = true
 		r.firstDataAt = time.Since(r.startedAt)
 	}
@@ -300,7 +300,7 @@ func (r *firstDataTimestampRecorder) WriteString(s string) (int, error) {
 func (r *firstDataTimestampRecorder) snapshotBody() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.ResponseRecorder.Body.String()
+	return r.Body.String()
 }
 
 func TestGeminiCompatStreamDelaysPreambleUntilFirstUpstreamToken(t *testing.T) {
